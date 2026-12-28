@@ -1,0 +1,124 @@
+// How a game line is put to the translation model (Tencent Hy-MT3).
+//
+// Dialogue is sent as a running script: every earlier line and its translation stay in the
+// conversation, new lines are only ever added at the end. The model then knows who "she" is, and
+// the engine never has to read an earlier line twice.
+import { LANGUAGES } from './languages.js';
+
+const zhPrompt = (target) => target === 'zh' || target === 'zh-TW';
+const colon = (target) => (zhPrompt(target) || target === 'ja' ? '：' : ': ');
+
+/** One text on its own: menus, item names, signs. The wording is the model's official one. */
+export function singlePrompt(text, target, terms = []) {
+  const t = LANGUAGES[target];
+  if (zhPrompt(target)) {
+    const ref = terms.length ? `参考下面的翻译：\n${terms.map(([a, b]) => `${a} 翻译成 ${b}`).join('\n')}\n\n` : '';
+    return `${ref}将以下文本翻译为${t.zh}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
+  }
+  const ref = terms.length ? `Reference the following translations:\n${terms.map(([a, b]) => `${a} translates to ${b}`).join('\n')}\n\n` : '';
+  return `${ref}Translate the following text into ${t.en}. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
+}
+
+function opening(target, { game, people, terms }) {
+  const t = LANGUAGES[target];
+  if (zhPrompt(target)) {
+    const bg = [
+      game && `游戏：${game}`,
+      people.length && `人物：\n${people.map((p) => `${p.name}${p.to && p.to !== p.name ? `（${p.to}）` : ''}${p.gender ? `：${p.gender === 'f' ? '女' : '男'}` : ''}`).join('\n')}`,
+      terms.length && `译名：\n${terms.map(([a, b]) => `${a} 翻译成 ${b}`).join('\n')}`,
+    ].filter(Boolean).join('\n');
+    return `${bg ? `【背景信息】\n${bg}\n\n` : ''}下面是一款游戏里连续的对白，一句一条。请结合前文，将每条翻译为${t.zh}，注意只需要输出翻译后的结果，不要额外解释。\n\n`;
+  }
+  const bg = [
+    game && `Game: ${game}`,
+    people.length && `Characters:\n${people.map((p) => `${p.name}${p.to && p.to !== p.name ? ` (${p.to})` : ''}${p.gender ? `: ${p.gender === 'f' ? 'female' : 'male'}` : ''}`).join('\n')}`,
+    terms.length && `Terms:\n${terms.map(([a, b]) => `${a} translates to ${b}`).join('\n')}`,
+  ].filter(Boolean).join('\n');
+  return `${bg ? `[Background Information]\n${bg}\n\n` : ''}The following are consecutive lines of dialogue from a game, one at a time. Taking the earlier lines into consideration, translate each one into ${t.en}. Note that you should only output the translated result without any additional explanation.\n\n`;
+}
+
+/**
+ * Messages for the next line of a conversation.
+ * @param {object} o
+ * @param {string} o.text        the line to translate
+ * @param {string} [o.speaker]   name shown in the game
+ * @param {Array<{speaker,text,translation}>} o.history  earlier lines, oldest first
+ * @param {Map<string,{to?:string,gender?:'m'|'f'}>} o.names  what is known about each speaker
+ * @param {Array<{name,to?,gender?}>} o.people  who is listed at the top; every change there makes the engine read everything again
+ */
+export function dialogueMessages({ text, speaker = '', target, history = [], names = new Map(), people = [], terms = [], game = '' }) {
+  const c = colon(target);
+  const messages = [];
+  const say = (who, line) => (who ? `${who}: ${line}` : line);
+  for (const h of history) {
+    messages.push({ role: 'user', content: say(h.speaker, h.text) });
+    messages.push({ role: 'assistant', content: h.speaker ? `${names.get(h.speaker)?.to ?? h.speaker}${c}${h.translation}` : h.translation });
+  }
+  messages.push({ role: 'user', content: say(speaker, text) });
+  messages[0].content = opening(target, { game, people, terms }) + messages[0].content;
+  const known = speaker && names.get(speaker)?.to;
+  // Starting the answer with the name saves time and keeps names the same throughout the game.
+  if (known) messages.push({ role: 'assistant', content: (known + c).trimEnd() });
+  return { messages, prefix: known ? (known + c).trimEnd() : '' };
+}
+
+/** Separate the model's answer into the speaker's translated name and the line itself. */
+export function readAnswer(answer, { speaker = '', prefix = '' } = {}) {
+  let text = answer;
+  if (prefix) {
+    if (text.startsWith(prefix)) text = text.slice(prefix.length);
+    return { name: '', text: text.trim() };
+  }
+  if (speaker) {
+    const m = text.match(/^\s*([^:：\n]{1,40}?)\s*[:：]\s*([\s\S]*)$/);
+    if (m) return { name: m[1], text: m[2].trim() };
+    // While the answer is still arriving, do not show a bare name as if it were the line.
+    if (text.trim().length < 24 && !/[.!?。！？…]/.test(text)) return { name: '', text: '', pending: true };
+  }
+  return { name: '', text: text.trim() };
+}
+
+const FULL = { ',': '，', '!': '！', '?': '？', ';': '；', ':': '：', '(': '（', ')': '）' };
+/** Small repairs that models of this size need now and then. */
+export function tidy(text, target) {
+  let t = text.replace(/^["“「『]([^"“”「」『』]*)["”」』]$/u, '$1').replace(/\s*\n+\s*/g, ' ').trim();
+  if (zhPrompt(target)) {
+    // Half-width punctuation between Chinese characters looks wrong; numbers and Latin words keep theirs.
+    t = t.replace(/(?<=[\p{Script=Han}」』”])\s?([,!?;:()])\s?/gu, (_, p) => FULL[p]).replace(/(?<=\p{Script=Han})\.(?=\s|$)/gu, '。').replace(/\.{3,}|。{3,}/g, '……');
+  }
+  return t;
+}
+
+/** Signs that an answer is unusable: runaway repetition, or many times longer than the source. */
+export function broken(text, source) {
+  if (!text) return true;
+  if (/(.{2,12}?)\1{5,}/su.test(text)) return true;
+  return text.length > 60 + 6 * source.length;
+}
+
+const PAIRS = { '(': ')', '（': '）', '"': '"', '“': '”', '„': '“', '«': '»', '「': '」', '『': '』', '[': ']', '【': '】', '<': '>', '*': '*', '♪': '♪', '~': '~', '～': '～' };
+const CLOSING = Object.fromEntries(Object.entries(PAIRS).map(([a, b]) => [b, a]));
+
+/**
+ * Take the signs off that enclose a whole line, such as the parentheses around a thought. The model is easily led
+ * astray by them: when two lines in a row begin with one, it tends to translate the first a second time.
+ */
+export function unwrap(line) {
+  let text = line.trim(), open = '', close = '';
+  for (let layer = 0; layer < 3 && text.length > 2; layer++) {
+    const a = text[0], b = text.at(-1), inner = text.slice(1, -1);
+    if (PAIRS[a] === b && !inner.includes(a) && !inner.includes(b)) { open += a; close = b + close; text = inner.trim(); }
+    else if (PAIRS[a] && PAIRS[a] !== a && !text.includes(PAIRS[a])) { open += a; text = text.slice(1).trim(); } // goes on in the next box
+    else if (CLOSING[b] && CLOSING[b] !== b && !text.includes(CLOSING[b])) { close = b + close; text = text.slice(0, -1).trim(); }
+    else break;
+  }
+  return { text, open, close };
+}
+
+const QUOTES = { zh: '“”', 'zh-TW': '「」', ja: '「」', ru: '«»', uk: '«»', fr: '«»', de: '„“', cs: '„“', pl: '„”', hu: '„”' };
+/** The enclosing signs as the target language writes them. */
+export function signs({ open, close }, target) {
+  const wide = /^(zh|ja)/.test(target), [left, right] = QUOTES[target] ?? '“”';
+  const as = (s, quote) => s.replace(/["“”„«»「」『』]/g, quote).replace(/[(（]/g, wide ? '（' : '(').replace(/[)）]/g, wide ? '）' : ')');
+  return [as(open, left), as(close, right)];
+}

@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { menuTable, menuWord } from '../src/shared/menu.js';
+import { alreadyIn, guessSource, LANGUAGES } from '../src/shared/languages.js';
+
+test('every meaning has a word in every language', () => {
+  for (const row of menuTable.ROWS) {
+    assert.equal(row.length, menuTable.ORDER.length, row[0][0]);
+    for (const spellings of row) for (const s of spellings) assert.ok(s && s === s.trim(), `${row[0][0]}: "${s}"`);
+  }
+  for (const l of menuTable.ORDER) assert.ok(LANGUAGES[l], l);
+});
+
+test('menu words are looked up, whatever their capitals, spaces and signs', () => {
+  assert.equal(menuWord('はじめから', 'en'), 'New Game');
+  assert.equal(menuWord('Inventory', 'zh'), '物品栏');
+  assert.equal(menuWord('NEW GAME', 'de'), 'NEUES SPIEL');
+  assert.equal(menuWord('Newgame', 'ru'), 'Новая игра');
+  assert.equal(menuWord('Attack:', 'zh'), '攻击:');
+  assert.equal(menuWord('설정', 'ja'), '設定');
+  assert.equal(menuWord('Press any key...', 'fr'), 'Appuyez sur une touche...');
+});
+
+test('what is not in the table, or could mean something else, is left to the model', () => {
+  assert.equal(menuWord('The Lantern Road', 'zh'), '');
+  assert.equal(menuWord('Settings', 'nl'), '');
+  assert.equal(menuWord('Son', 'zh'), '');
+  assert.equal(menuWord('Son', 'zh', 'en'), '');
+  assert.equal(menuWord('Son', 'zh', 'fr'), '声音');
+  assert.equal(menuWord('Pular', 'en', 'pt'), '', 'jump or skip');
+  assert.equal(menuWord('NEW GAME', 'zh', 'ja'), '新游戏', 'English words in a Japanese game');
+});
+
+test('words in Chinese characters belong to the language of the rest of the game', () => {
+  assert.equal(guessSource(['設定', '装備', 'つづきから', '終了']), 'ja');
+  assert.equal(guessSource(['设置', '装备', '继续']), 'zh');
+  assert.equal(guessSource(['了解'], 'ja'), 'ja');
+  assert.equal(guessSource(['Settings', 'Load']), '');
+  assert.equal(alreadyIn('終了', 'zh'), true);
+  assert.equal(alreadyIn('終了', 'zh', 'ja'), false);
+  assert.equal(alreadyIn('120', 'zh', 'ja'), true);
+});

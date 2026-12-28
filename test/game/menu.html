@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Test Game</title>
+<style>
+* { box-sizing: border-box; } body { margin: 0; width: 1280px; height: 720px; overflow: hidden; position: relative; font-family: Georgia, "Yu Mincho", serif; color: #f0e6d2; background: #000; }
+canvas { position: absolute; inset: 0; filter: blur(6px) brightness(.6); }
+main { position: absolute; inset: 40px 60px; display: grid; grid-template-columns: 300px 1fr; gap: 26px; }
+nav { background: rgba(18,14,24,.86); border: 1px solid #8a7350; padding: 22px 26px; } nav h1 { font-size: 27px; margin: 0 0 18px; color: #e9c987; font-weight: 600; }
+nav div { padding: 11px 0; font-size: 22px; } nav .on { color: #ffd97a; }
+section { background: rgba(26,20,34,.9); border: 1px solid #8a7350; padding: 24px 32px; } h2 { margin: 0 0 14px; font-size: 25px; color: #e9c987; font-weight: 600; }
+.item { display: grid; grid-template-columns: 210px 1fr 70px; padding: 8px 0; font-size: 19px; border-bottom: 1px solid #fff1; } .item span:last-child { text-align: right; }
+p { font-size: 20px; line-height: 1.5; margin: 18px 0 0; max-width: 760px; }
+footer { position: absolute; left: 60px; bottom: 10px; font: 15px "Segoe UI", sans-serif; color: #cbbd9c; }
+</style>
+<canvas id="c" width="1280" height="720"></canvas>
+<main><nav><h1>The Lantern Road</h1><div>Continue</div><div class="on">Inventory</div><div>Quest log</div><div>Map</div><div>Settings</div><div>Save and quit</div></nav>
+<section><h2>Inventory</h2>
+<div class="item"><span>Rusty key</span><span>Opens something in the old mill.</span><span>1</span></div>
+<div class="item"><span>Healing potion</span><span>Restores 50 health over ten seconds.</span><span>3</span></div>
+<div class="item"><span>Wolf pelt</span><span>The tanner in Eastbrook pays well for these.</span><span>7</span></div>
+<div class="item"><span>Broken lantern</span><span>Still smells of oil. Someone could repair it.</span><span>1</span></div>
+<h2 style="margin-top:26px">A letter from Mira</h2>
+<p>I waited for you at the bridge until the lamps went out. The captain says the road to the north is closed, so I am taking the river. If you still have the key, go to the mill and look behind the third barrel. Do not trust the innkeeper.</p></section></main>
+<footer>Esc  Back      E  Use item      R  Drop</footer>
+<script src="scene.js"></script><script>const paint = window.scene(document.getElementById('c')); (function f(t) { paint(t); requestAnimationFrame(f); })(0);</script>

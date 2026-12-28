@@ -1,0 +1,554 @@
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, MessageChannelMain, nativeTheme, net, screen, session, shell, utilityProcess } from 'electron';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languages.js';
+import { readScreen, similarity } from '../shared/layout.js';
+import { normalSpeed } from './speed.js';
+import { inventedSpeech, speakingTime } from '../shared/segmenter.js';
+import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
+import { LlamaServer } from './llama.js';
+import { MODELS, ModelStore } from './models.js';
+import { Settings } from './settings.js';
+import { Translator } from './translator.js';
+import { createCaptureWindow, createMainWindow, displayById, ours, Overlay, pick } from './windows.js';
+
+const ROOT = fileURLToPath(new URL('../..', import.meta.url));
+app.setName('LocalTongue');
+const HOME = process.env.LOCALTONGUE_HOME ?? path.join(process.env.LOCALAPPDATA ?? os.homedir(), 'LocalTongue');
+mkdirSync(HOME, { recursive: true });
+app.setPath('userData', path.join(HOME, 'app'));
+app.setAppUserModelId('LocalTongue');
+if (!app.requestSingleInstanceLock()) app.exit(0);
+
+const settings = new Settings(path.join(HOME, 'settings.json'));
+// Two ways to the download pages: through the proxy set in Windows, if there is one, and past it.
+let direct;
+const store = new ModelStore(process.env.LOCALTONGUE_MODELS ?? path.join(HOME, 'models'), [
+  (url, o) => net.fetch(url, o),
+  async (url, o) => { if (!direct) { direct = session.fromPartition('direct'); await direct.setProxy({ mode: 'direct' }); } return direct.fetch(url, o); },
+]);
+const engineExe = process.env.LOCALTONGUE_ENGINE ?? path.join(ROOT, 'engine', 'llama-server.exe');
+
+let ui, capture, worker, mainEngine, voiceEngine;
+const dialogueOverlay = new Overlay({ recordable: settings.get('visibleInRecordings') });
+const voiceOverlay = new Overlay({ recordable: settings.get('visibleInRecordings') });
+const screenOverlay = new Overlay({ recordable: settings.get('visibleInRecordings') });
+
+const state = {
+  ready: false, engine: 'stopped', error: '', models: { translation: false, voices: false }, download: null,
+  watching: false, voices: false, speaking: false, hidden: false, screen: false, game: '', source: '', version: app.getVersion(),
+};
+const update = (changes) => { Object.assign(state, changes); if (ui && !ui.isDestroyed()) ui.webContents.send('lt:state', state); };
+const uiLanguage = () => { const l = settings.get('uiLanguage') || fromLocale(app.getLocale()); return UI_LANGUAGES[l] ? l : 'en'; };
+const target = () => settings.get('target') || fromLocale(app.getPreferredSystemLanguages()[0] ?? app.getLocale());
+const say = (key, values) => t(uiLanguage(), key, values);
+/** Unexpected errors go to a small log file that the player can attach to a report. */
+const problem = (where, message) => { try { appendFileSync(path.join(HOME, 'problems.log'), `${new Date().toISOString()} ${where}: ${message}\n`); } catch { /* nothing else to do */ } };
+const timing = (name, data) => { if (process.env.LOCALTONGUE_TRACE) appendFileSync(process.env.LOCALTONGUE_TRACE, `${JSON.stringify({ at: Date.now(), name, ...data })}\n`); };
+
+// ---------------------------------------------------------------- engines
+
+/** Unless the player chooses: a third of the processor, between two and four threads. */
+const threads = () => settings.get('threads') || Math.min(4, Math.max(2, Math.round(os.cpus().length / 3)));
+
+const engine = {
+  async *stream(messages, options) { yield* (await translationEngine()).stream(messages, options); },
+};
+const translator = new Translator(engine, { target: 'en' });
+
+async function translationEngine() {
+  if (!mainEngine) {
+    const n = String(threads());
+    mainEngine = new LlamaServer({
+      exe: engineExe, log: path.join(HOME, 'engine.log'), pidFile: path.join(HOME, 'engine.pid'),
+      args: ['-m', store.path(MODELS.translation.files[0]), '-t', n, '-tb', n, '-c', '2048', '-np', '4', '--kv-unified', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on', '-ub', '256', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
+    });
+    mainEngine.on('state', (s) => update({ engine: s, ...(s === 'ready' ? { error: '' } : {}) }));
+    mainEngine.on('failed', (message) => update({ engine: 'failed', error: message }));
+  }
+  await mainEngine.start();
+  return mainEngine;
+}
+
+async function speechEngine() {
+  if (!voiceEngine) {
+    const [model, sound] = MODELS.voices.files;
+    const n = String(threads());
+    voiceEngine = new LlamaServer({
+      exe: engineExe, log: path.join(HOME, 'voices.log'), pidFile: path.join(HOME, 'voices.pid'),
+      args: ['-m', store.path(model), '--mmproj', store.path(sound), '-t', n, '-tb', n, '-c', '1024', '-np', '1', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
+    });
+    voiceEngine.on('failed', (message) => { update({ error: message }); setVoices(false); });
+  }
+  await voiceEngine.start();
+  return voiceEngine;
+}
+
+/** Load the model before the first line appears, and keep the first answer from being the slowest. */
+async function warmUp() {
+  if (!state.models.translation) return;
+  try {
+    await translationEngine();
+    await translator.prepare();
+  } catch (e) { if (!e.quiet) { problem('engine', e.message); update({ engine: 'failed', error: String(e.message ?? e) }); } }
+}
+
+// ---------------------------------------------------------------- text on screen
+
+let current = null; // { id, stop, event } of the line being shown
+let lineId = 0;
+
+function clearDialogue() {
+  current?.stop.abort();
+  current = null;
+  dialogueOverlay.send('dialogue', null);
+}
+
+async function onText(event) {
+  if (event.type !== 'line') { clearDialogue(); return; }
+  timing('settled', { text: event.text, ocr: Math.round(event.ms) });
+  // A second look at the same line: what is shown stays until the better translation is complete.
+  const quietly = event.corrects && current?.done;
+  current?.stop.abort();
+  const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now() };
+  current = me;
+  noteSource(event.text);
+  const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } drawDialogue(me, text, name); };
+  try {
+    const out = await translator.line({ text: event.text, speaker: event.speaker, corrects: event.corrects, signal: me.stop.signal, onText: quietly ? undefined : show });
+    if (!out || current !== me) return;
+    me.done = true;
+    timing('translated', { text: out.text, ms: Math.round(out.ms), cached: out.cached });
+    if (out.same) { dialogueOverlay.send('dialogue', null); return; }
+    show(out.text, out.name);
+    addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
+  } catch (e) { update({ error: String(e.message ?? e) }); }
+}
+
+let sizes = [];
+/** Rows are measured a little differently each time. The middle of the last few keeps the type the same size from line to line. */
+function usualSize(s) {
+  if (sizes.length > 2 && sizes.slice(-2).every((o) => Math.abs(o - s) < 0.1 * s)) sizes = sizes.slice(-2); // really another size
+  sizes = [...sizes, s].slice(-7);
+  return [...sizes].sort((a, b) => a - b)[sizes.length >> 1];
+}
+
+/** From the framed area's pixels to the overlay window's own coordinates. */
+async function drawDialogue(me, text, name) {
+  const { event } = me;
+  me.type ??= usualSize(event.size);
+  const region = settings.get('region');
+  const d = displayById(region.displayId).bounds;
+  const r = { x: d.x + region.x * d.width, y: d.y + region.y * d.height, width: region.w * d.width, height: region.h * d.height };
+  const margin = Math.round(d.height * 0.13);
+  const x = Math.max(d.x, r.x - margin), y = Math.max(d.y, r.y - margin);
+  const o = { x, y, width: Math.min(d.x + d.width, r.x + r.width + margin) - x, height: Math.min(d.y + d.height, r.y + r.height + margin) - y };
+  const k = r.width / event.width;
+  const place = (b) => b && { x: r.x - Math.round(o.x) + b.x * k, y: r.y - Math.round(o.y) + b.y * k, w: b.w * k, h: b.h * k };
+  await dialogueOverlay.place(o);
+  if (current !== me) return;
+  const lang = target();
+  dialogueOverlay.send('dialogue', {
+    id: me.id, text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, window: { width: o.width, height: o.height },
+    limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
+    color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang, rtl: LANGUAGES[lang].rtl,
+  });
+}
+
+/** The language of the game: as set by the player, or as far as its letters tell. */
+const sourceOf = (texts) => (settings.get('source') !== 'auto' ? settings.get('source') : guessSource(texts, state.source) || state.source);
+function noteSource(text) {
+  translator.source = sourceOf([text]);
+  if (settings.get('source') === 'auto' && translator.source !== state.source) update({ source: translator.source });
+}
+
+function recogniser() {
+  const s = settings.get('source');
+  return s === 'auto' ? 'auto' : LANGUAGES[s]?.ocr ?? 'main';
+}
+
+let picking = null;
+async function frameText() {
+  if (picking) return;
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  clearDialogue();
+  const windows = await windowTitles();
+  const w = pick(display);
+  picking = w;
+  const area = await new Promise((resolve) => {
+    globalShortcut.register('Escape', () => resolve(null));
+    picking.resolve = resolve;
+    w.once('closed', () => resolve(null));
+  });
+  globalShortcut.unregister('Escape');
+  picking = null;
+  if (!w.isDestroyed()) w.destroy();
+  if (!area) return;
+  settings.set({ region: { displayId: display.id, ...area } });
+  sizes = [];
+  openGame(windows[0] ?? '');
+  setWatching(true);
+  // A notification may have been in front of the game. It will be gone soon, the game will not.
+  setTimeout(async () => {
+    const now = await windowTitles();
+    const game = windows.find((name) => now.includes(name));
+    if (state.game && state.game === windows[0] && game && game !== state.game) renameGame(game);
+  }, 12_000);
+}
+
+function setWatching(on) {
+  if (on && !settings.get('region')) { frameText(); return; }
+  if (!on) clearDialogue();
+  update({ watching: on });
+  protectWindow();
+  applyCapture();
+}
+
+/** While the program looks at the screen, its own window must not be part of what it sees. */
+function protectWindow() {
+  if (ui && !ui.isDestroyed()) ui.setContentProtection((state.watching || state.screen) && !settings.get('visibleInRecordings'));
+}
+
+// ---------------------------------------------------------------- games: names and terms
+
+/** Titles of the open windows, the one in front first. Used only to keep each game's names apart. */
+async function windowTitles() {
+  const all = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).catch(() => []);
+  return all.map((s) => s.name.replace(/\s+/g, ' ').trim().slice(0, 80)).filter((name) => name && !/^LocalTongue|^Program Manager$|^New notification$|^新通知$|^新しい通知$/.test(name));
+}
+
+function openGame(name) {
+  if (name === state.game && name) return;
+  update({ game: name, source: '' });
+  loadNames();
+}
+
+/** The first guess was wrong: move what has been learned so far to the right game. */
+function renameGame(name) {
+  const learned = translator.names, games = { ...settings.get('games') };
+  const known = games[name]?.names?.[target()] ?? {};
+  delete games[state.game];
+  settings.set({ games });
+  update({ game: name });
+  translator.names = new Map([...Object.entries(known), ...learned]);
+  saveGame();
+  sendNames();
+}
+
+function loadNames() {
+  const known = settings.get('games')[state.game] ?? {};
+  translator.reset({ names: new Map(Object.entries(known.names?.[target()] ?? {})), terms: known.terms?.[target()] ?? [] });
+  sendNames();
+}
+
+function saveGame() {
+  if (!state.game) return;
+  const games = { ...settings.get('games') }, g = games[state.game] ?? {};
+  games[state.game] = { names: { ...g.names, [target()]: Object.fromEntries(translator.names) }, terms: { ...g.terms, [target()]: translator.terms } };
+  settings.set({ games });
+}
+translator.on('name', () => { saveGame(); sendNames(); });
+const sendNames = () => ui && !ui.isDestroyed() && ui.webContents.send('lt:names', { game: state.game, names: Object.fromEntries(translator.names), terms: translator.terms });
+
+// ---------------------------------------------------------------- voices
+
+let hearing = Promise.resolve(), pending = 0, voiceId = 0;
+
+async function setVoices(on) {
+  if (on && !state.models.voices) { update({ voices: false }); await startDownload('voices'); if (!state.models.voices) return; }
+  settings.set({ voices: on });
+  update({ voices: on, speaking: false });
+  applyCapture();
+  if (on) {
+    speechEngine().catch((e) => { update({ error: String(e.message ?? e) }); });
+    note(say('voices.on'));
+  } else { voiceOverlay.send('subtitle', null); voiceEngine?.stop(); }
+}
+
+function onSpeech({ wav, ms, prob }) {
+  if (!state.voices || pending >= 3) return; // off, or fallen behind
+  // In games with voices the framed text says the same. What is spoken long after it appeared is something else.
+  const line = state.watching ? current : null;
+  if (line && performance.now() - line.at < speakingTime(line.event.text)) return;
+  const heardAt = performance.now();
+  pending++;
+  hearing = hearing.then(async () => {
+    if (!state.voices) return;
+    const e = await speechEngine();
+    const source = settings.get('source');
+    const language = source !== 'auto' && LANGUAGES[source]?.voice ? source.slice(0, 2) : '';
+    const text = await e.transcribe(wav, { language });
+    timing('heard', { text, ms: Math.round(performance.now() - heardAt), length: Math.round(ms), prob });
+    if (inventedSpeech(text, ms) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
+    const id = ++voiceId;
+    const show = (translation, final) => drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
+    const out = await translator.line({ text, onText: (x) => show(x, false) });
+    if (!out || !state.voices) return;
+    timing('subtitle', { text: out.text, ms: Math.round(performance.now() - heardAt) });
+    show(out.text, true);
+    addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - heardAt });
+  }).catch((e) => update({ error: String(e.message ?? e) })).finally(() => { pending--; });
+}
+
+async function drawSubtitle(data) {
+  const region = settings.get('region');
+  const d = displayById(region?.displayId).bounds;
+  await voiceOverlay.place({ x: d.x + d.width * 0.12, y: d.y + d.height * 0.7, width: d.width * 0.76, height: d.height * 0.27 });
+  // 1/27 of the height is 40 pixels on a 1080p screen, a usual size for games.
+  voiceOverlay.send('subtitle', { size: (d.height / 27) * settings.get('subtitleSize'), background: settings.get('subtitleBackground'), lang: target(), ...data });
+}
+const note = (text) => drawSubtitle({ text, note: true, final: true });
+
+// ---------------------------------------------------------------- whole screen, once
+
+let reading = null;
+function closeScreen(changes = {}) {
+  reading?.abort();
+  reading = null;
+  screenOverlay.send('screen', null);
+  update({ screen: false, ...changes });
+  protectWindow();
+}
+
+async function readWholeScreen() {
+  if (reading || state.screen) { closeScreen(); return; }
+  if (!state.models.translation) return;
+  const stop = new AbortController();
+  reading = stop;
+  update({ screen: true });
+  timing('screen-start');
+  protectWindow();
+  // The game is where the dialogue was framed; the pointer may rest on another display.
+  const display = state.watching ? displayById(settings.get('region')?.displayId) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const size = { width: Math.round(display.bounds.width * display.scaleFactor), height: Math.round(display.bounds.height * display.scaleFactor) };
+  try {
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const image = (sources.find((s) => s.display_id === String(display.id)) ?? sources[0]).thumbnail;
+    const { width, height } = image.getSize();
+    const data = image.toBitmap(); // blue, green, red, alpha
+    for (let i = 0; i < data.length; i += 4) { const b = data[i]; data[i] = data[i + 2]; data[i + 2] = b; }
+    timing('screen-picture', { width, height });
+    const lines = await askWorker({ type: 'read-screen', data, width, height, recogniser: recogniser() });
+    if (stop.signal.aborted) return;
+    const k = display.bounds.width / width;
+    const texts = readScreen(lines, height, width), source = sourceOf(texts.map((b) => b.text));
+    const blocks = texts.filter((b) => !alreadyIn(b.text, target(), source));
+    timing('screen', { blocks: blocks.length });
+    if (!blocks.length) { closeScreen(); note(say('screen.nothing')); return; }
+    await screenOverlay.place(display.bounds);
+    const done = [];
+    // Largest and topmost first: that is where the eye goes. Three short texts at a time cost little more than one.
+    const todo = blocks.sort((p, q) => (q.lineHeight > 1.5 * p.lineHeight) - (p.lineHeight > 1.5 * q.lineHeight) || p.y - q.y).slice(0, 80);
+    const next = async (slot) => {
+      for (let b = todo.shift(); b && !stop.signal.aborted; b = todo.shift()) {
+        const text = await translator.single(b.text, { signal: stop.signal, slot, menu: true, source });
+        if (text === null) return;
+        if (text === b.text) continue;
+        done.push({ x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k, lineHeight: b.lineHeight * k, type: b.size * k, lines: b.lines, text, color: b.color, centred: b.centred, roomLeft: b.roomLeft === null ? null : b.roomLeft * k, roomRight: b.roomRight === null ? null : b.roomRight * k });
+        screenOverlay.send('screen', { blocks: done, width: display.bounds.width, style: settings.get('style'), size: settings.get('textSize'), lang: target() });
+      }
+    };
+    await Promise.all([1, 2, 3].map(next));
+    if (stop.signal.aborted) return;
+    timing('screen-done', { blocks: done.length });
+  } catch (e) {
+    if (!stop.signal.aborted) closeScreen({ error: String(e.message ?? e) });
+  } finally { if (reading === stop) reading = null; }
+}
+
+// ---------------------------------------------------------------- worker and capture
+
+const asked = new Map();
+let askId = 0;
+const askWorker = (message) => new Promise((resolve, reject) => {
+  const id = ++askId;
+  asked.set(id, { resolve, reject });
+  worker.postMessage({ ...message, id });
+});
+
+const failures = []; // when the worker stopped by itself
+function startWorker() {
+  worker = utilityProcess.fork(path.join(ROOT, 'src', 'worker', 'worker.js'), [], { serviceName: 'LocalTongue reader', stdio: 'inherit' });
+  worker.once('spawn', () => normalSpeed(worker.pid).then((ok) => timing('speed', { ok })));
+  worker.on('message', (m) => {
+    if (m.type === 'ready') update({ ready: true });
+    else if (m.type === 'speaking') update({ speaking: m.speaking });
+    else if (m.type === 'speech') onSpeech(m);
+    else if (m.type === 'screen-lines') { const a = asked.get(m.id); asked.delete(m.id); if (m.error) a?.reject(new Error(m.error)); else a?.resolve(m.lines); }
+    else if (m.type === 'error') problem('worker', m.message);
+  });
+  worker.on('exit', (code) => {
+    if (quitting) return;
+    problem('worker', `stopped with code ${code}`);
+    for (const a of asked.values()) a.reject(new Error(say('error.reader')));
+    asked.clear();
+    failures.push(Date.now());
+    while (Date.now() - failures[0] > 60_000) failures.shift();
+    if (failures.length > 3) { update({ ready: false, error: say('error.reader') }); return; }
+    setTimeout(() => { startWorker(); connect(); applyCapture(); }, 400 * failures.length);
+  });
+}
+
+function connect() {
+  const { port1, port2 } = new MessageChannelMain();
+  worker.postMessage({ type: 'start', models: path.join(ROOT, 'models'), threads: threads() }, [port1]);
+  capture.webContents.postMessage('lt-port', null, [port2]);
+}
+
+function applyCapture() {
+  const region = settings.get('region');
+  capture?.webContents.send('lt:capture', {
+    displayId: displayById(region?.displayId).id,
+    voices: state.voices && !state.hidden,
+    watch: state.watching && !state.hidden && region ? { region: { x: region.x, y: region.y, w: region.w, h: region.h }, recogniser: recogniser() } : null,
+  });
+}
+
+// ---------------------------------------------------------------- downloads
+
+let downloading = null;
+async function startDownload(id) {
+  if (downloading) return;
+  downloading = new AbortController();
+  update({ error: '', download: { id, done: 0, total: MODELS[id].files.reduce((n, f) => n + f.size, 0), speed: 0 } });
+  try {
+    await store.download(id, { signal: downloading.signal, onProgress: (p) => update({ download: { id, ...p } }) });
+    update({ download: null, models: { ...state.models, [id]: true } });
+    if (id === 'translation') warmUp();
+  } catch (e) {
+    update({ download: null, error: downloading.signal.aborted ? '' : String(e.message ?? e) });
+  } finally { downloading = null; }
+}
+
+// ---------------------------------------------------------------- transcript, hotkeys, settings
+
+const transcript = [];
+function addToTranscript(entry, corrects = false) {
+  const last = transcript.at(-1);
+  // Some games pause in the middle of a line. The longer version takes the place of the first half.
+  const grown = last?.speaker === entry.speaker && entry.original.length > last.original.length && entry.original.startsWith(last.original);
+  const instead = last?.kind === entry.kind && (grown || (corrects && similarity(last.original, entry.original) > 0.6));
+  const e = { id: instead ? last.id : (last?.id ?? 0) + 1, time: Date.now(), ...entry };
+  if (instead) transcript.pop();
+  transcript.push(e);
+  if (transcript.length > 1000) transcript.shift();
+  if (ui && !ui.isDestroyed()) ui.webContents.send('lt:line', e);
+}
+
+/** Hidden also means paused: nothing is read or listened to until the translations are wanted again. */
+function setHidden(hidden) {
+  if (hidden) clearDialogue();
+  update({ hidden });
+  applyCapture();
+  for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.setHidden(hidden);
+}
+
+const ACTIONS = {
+  frame: () => frameText(),
+  screen: () => readWholeScreen(),
+  voices: () => setVoices(!state.voices),
+  hide: () => setHidden(!state.hidden),
+};
+let taken = [];
+function registerHotkeys() {
+  globalShortcut.unregisterAll();
+  taken = [];
+  for (const [action, key] of Object.entries(settings.get('hotkeys'))) {
+    if (!key) continue;
+    try { if (!globalShortcut.register(key, ACTIONS[action])) taken.push(action); } catch { taken.push(action); }
+  }
+  return taken;
+}
+
+settings.on('change', (changed) => {
+  if (changed.includes('hotkeys')) registerHotkeys();
+  if (changed.includes('target')) { translator.setTarget(target()); loadNames(); clearDialogue(); }
+  if (changed.includes('source')) { update({ source: '' }); applyCapture(); }
+  if (changed.includes('threads')) { mainEngine?.stop(); mainEngine = null; voiceEngine?.stop(); voiceEngine = null; warmUp(); }
+  if (changed.includes('visibleInRecordings')) for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) { o.recordable = settings.get('visibleInRecordings'); o.destroy(); }
+  if (changed.includes('visibleInRecordings')) protectWindow();
+});
+
+const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage: uiLanguage(), taken, threadsChosen: threads(), processors: os.cpus().length });
+
+// ---------------------------------------------------------------- calls from the windows
+
+const CALLS = {
+  init: () => ({ state, settings: publicSettings(), transcript: transcript.slice(-200), models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, licence: m.licence, page: m.page, size: m.files.reduce((n, f) => n + f.size, 0) }])) }),
+  settings: (values) => { settings.set(values); return publicSettings(); },
+  action: (name, value) => {
+    if (name === 'watch') return setWatching(value ?? !state.watching);
+    if (name === 'voices') return setVoices(value ?? !state.voices);
+    if (name === 'pick') { ui.minimize(); return setTimeout(frameText, 350); }
+    if (name === 'pick-screen') { ui.minimize(); return setTimeout(readWholeScreen, 500); }
+    return ACTIONS[name]?.();
+  },
+  download: (id) => { if (MODELS[id]) startDownload(id); },
+  'cancel-download': () => downloading?.abort(),
+  names: () => ({ game: state.game, names: Object.fromEntries(translator.names), terms: translator.terms }),
+  'set-name': (name, value) => {
+    if (value === null) translator.names.delete(name);
+    else translator.names.set(name, { to: String(value.to ?? '').slice(0, 40), gender: ['m', 'f'].includes(value.gender) ? value.gender : undefined, fixed: true });
+    translator.forget();
+    saveGame();
+  },
+  'set-terms': (terms) => { translator.terms = terms.filter((x) => Array.isArray(x) && x[0] && x[1]).slice(0, 200).map(([a, b]) => [String(a).slice(0, 60), String(b).slice(0, 60)]); translator.forget(); saveGame(); },
+  copy: (text) => clipboard.writeText(String(text)),
+  'clear-transcript': () => { transcript.length = 0; },
+  'dismiss-error': () => update({ error: '' }),
+  'open-folder': () => shell.openPath(HOME),
+  retry: () => { mainEngine?.stop(); mainEngine = null; update({ error: '' }); warmUp(); },
+  'picker-text': () => ({ title: say('pick.title'), note: say('pick.note') }),
+  picked: (area) => { picking?.resolve(area && [area.x, area.y, area.w, area.h].every((n) => n >= 0 && n <= 1) ? area : null); },
+  text: (event) => onText(event),
+  'overlay-empty'(count) { for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.emptied(this.sender, count); },
+  'capture-failed': (message) => update({ error: say('error.capture', { message }) }),
+};
+for (const [name, fn] of Object.entries(CALLS)) {
+  ipcMain.handle(`lt:${name}`, (event, ...args) => {
+    if (!ours(event.senderFrame?.url ?? '')) throw new Error('not allowed');
+    return fn.call(event, ...args);
+  });
+}
+
+// ---------------------------------------------------------------- start and end
+
+let quitting = false;
+process.on('uncaughtException', (e) => problem('program', e?.stack ?? e));
+process.on('unhandledRejection', (e) => problem('program', e?.stack ?? e));
+app.on('second-instance', () => { ui?.restore(); ui?.focus(); });
+app.on('window-all-closed', () => {});
+app.on('before-quit', () => { quitting = true; });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); mainEngine?.stop(); voiceEngine?.stop(); });
+app.on('web-contents-created', (_e, contents) => {
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (e) => e.preventDefault());
+});
+
+app.whenReady().then(async () => {
+  // Screen and sound are handed to our own capture window only, never to anything else.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!capture || request.frame !== capture.webContents.mainFrame) return callback(null);
+    const id = String(displayById(settings.get('region')?.displayId).id);
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+    return callback({ video: sources.find((s) => s.display_id === id) ?? sources[0], ...(request.audioRequested ? { audio: 'loopback' } : {}) });
+  });
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(contents === capture?.webContents && ['media', 'display-capture'].includes(permission)));
+
+  translator.setTarget(target());
+  for (const id of Object.keys(MODELS)) state.models[id] = (await store.missing(id)).length === 0;
+
+  ui = createMainWindow(path.join(ROOT, 'assets', 'icon.ico'));
+  ui.once('ready-to-show', () => ui.show());
+  ui.on('closed', () => app.quit());
+
+  capture = createCaptureWindow();
+  startWorker();
+  capture.webContents.once('did-finish-load', () => { connect(); if (settings.get('voices') && state.models.voices) setVoices(true); });
+  registerHotkeys();
+  update({});
+  warmUp();
+  nativeTheme.on('updated', () => update({}));
+}).catch((e) => { dialog.showErrorBox('LocalTongue', String(e.stack ?? e)); app.exit(1); });

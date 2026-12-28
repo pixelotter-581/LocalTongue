@@ -1,0 +1,7 @@
+/* The same character has different shapes in China, Taiwan, Japan and Korea, so each language gets its own typeface. */
+:root { --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Yu Gothic UI", "Malgun Gothic", sans-serif; }
+:lang(zh) { --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+:lang(zh-TW) { --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft JhengHei UI", sans-serif; }
+:lang(ja) { --font: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", sans-serif; }
+:lang(ko) { --font: "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", sans-serif; }
+body, [lang] { font-family: var(--font); }

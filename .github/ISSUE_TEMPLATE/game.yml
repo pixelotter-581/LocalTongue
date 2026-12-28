@@ -1,0 +1,39 @@
+name: A game does not work well
+description: The dialogue is not recognised, the translation sits in the wrong place, or something else goes wrong in a game.
+labels: [game]
+body:
+  - type: input
+    id: game
+    attributes:
+      label: Game
+      placeholder: Name, and the shop if there are several versions
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: What did you expect, and what did you see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: picture
+    attributes:
+      label: Picture of the dialogue box
+      description: Helps most of all. Drag the file in here. The original without the translation is best.
+  - type: input
+    id: languages
+    attributes:
+      label: Languages
+      placeholder: from Japanese into English
+  - type: input
+    id: version
+    attributes:
+      label: LocalTongue and Windows version
+      placeholder: 0.1.0, Windows 11
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: If there is a file problems.log in %LOCALAPPDATA%\LocalTongue, its last lines. It holds error messages, no game text.
+      render: text

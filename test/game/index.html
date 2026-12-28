@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><title>Test Game</title>
+<style>
+body { margin: 0; width: 1280px; height: 720px; overflow: hidden; background: #000; position: relative; font-family: "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei", sans-serif; }
+canvas { position: absolute; inset: 0; }
+#box { position: absolute; left: 110px; right: 110px; bottom: 36px; height: 170px; box-sizing: border-box; padding: 20px 34px; font-size: 27px; line-height: 1.36; }
+#name { font-weight: 700; margin-bottom: 6px; min-height: 1.36em; }
+.box { background: rgba(10,14,30,.94); border: 2px solid #cfd6ff; border-radius: 10px; color: #fff; } .box #name { color: #ffd66b; }
+.glass { background: rgba(0,0,0,.5); color: #fff; } .glass #name { color: #8fd0ff; }
+.paper { background: #efe3c4; color: #3a2a18; border: 3px double #8a6a3a; } .paper #name { color: #8c1f1f; }
+.none { color: #fff; text-shadow: 0 0 3px #000, 0 0 5px #000, 2px 2px 2px #000; } .none #name { color: #ffe08a; }
+#next { position: absolute; right: 26px; bottom: 12px; font-size: 20px; visibility: hidden; animation: blink 1s steps(2, jump-none) infinite; } #next.on { visibility: visible; }
+@keyframes blink { 50%, 100% { opacity: 0; } }
+#fps { position: absolute; right: 10px; top: 8px; color: #fff9; font: 13px monospace; }
+</style>
+<canvas id="c" width="1280" height="720"></canvas><div id="box"><div id="name"></div><div id="text"></div><div id="next">▼</div></div><div id="fps"></div>
+<script src="scene.js"></script>
+<script>
+const { ipcRenderer } = require('electron'), log = (n, d) => ipcRenderer.send('log', n, d), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const paint = window.scene(document.getElementById('c')), name = document.getElementById('name'), text = document.getElementById('text');
+let frames = 0, last = performance.now(), slow = 0, prev = performance.now();
+(function draw(now) {
+  paint(now);
+  frames++; if (now - prev > 34) slow++; prev = now;
+  if (now - last > 1000) { document.getElementById('fps').textContent = `${frames} fps`; log('fps', { fps: Math.round((frames * 1000) / (now - last)), slow }); frames = 0; slow = 0; last = now; }
+  requestAnimationFrame(draw);
+})(performance.now());
+ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, music, arrow, loop, delay, bounds }) => {
+  document.getElementById('box').className = style;
+  const b = document.getElementById('box').getBoundingClientRect();
+  log('start', { box: { x: bounds.x + b.x, y: bounds.y + b.y, w: b.width, h: b.height }, scale: devicePixelRatio });
+  await wait(1500);
+  if (voices.length) {
+    const a = new AudioContext(), out = a.createGain(); out.gain.value = volume; out.connect(a.destination);
+    if (music) { const m = a.createGain(); m.gain.value = music; m.connect(out); [110, 164.8, 220, 277.2].forEach((f, i) => { const o = a.createOscillator(), k = a.createGain(), l = a.createOscillator(), d = a.createGain(); o.type = 'sawtooth'; o.frequency.value = f; k.gain.value = 0.08; l.frequency.value = 0.4 + i * 0.23; d.gain.value = 0.06; l.connect(d).connect(k.gain); o.connect(k).connect(m); o.start(); l.start(); }); await wait(4000); }
+    const speak = async () => { for (const v of voices) {
+      const buf = await a.decodeAudioData(Uint8Array.from(atob(v.data), (c) => c.charCodeAt(0)).buffer), s = a.createBufferSource();
+      const k = a.createGain(); let peak = 0.001; for (const v of buf.getChannelData(0)) peak = Math.max(peak, Math.abs(v)); k.gain.value = 0.8 / peak; // all voices equally loud
+      s.buffer = buf; s.connect(k).connect(out); s.start(); log('voice', { file: v.name, seconds: buf.duration });
+      await new Promise((r) => { s.onended = r; }); log('voice-end', { file: v.name }); await wait(pause);
+    } };
+    if (loop) (async () => { await wait(delay); for (;;) { await speak(); await wait(loop * 1000); } })(); // beside the dialogue, without end
+    else await speak();
+  }
+  for (const l of lines) {
+    name.textContent = l.speaker ?? ''; text.textContent = '';
+    const chars = [...l.text];
+    for (let i = 0; i < chars.length; i += 2) { text.textContent = chars.slice(0, i + 2).join(''); await wait(2000 / speed); }
+    log('line', { text: l.text, speaker: l.speaker ?? '' });
+    if (arrow) document.getElementById('next').className = 'on';
+    await wait(pause + l.text.length * 18);
+    document.getElementById('next').className = '';
+  }
+  name.textContent = ''; text.textContent = ''; await wait(1200); log('end', {}); ipcRenderer.send('end');
+});
+</script>

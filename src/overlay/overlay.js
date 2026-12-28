@@ -1,0 +1,125 @@
+// Draws translations. The window lets all clicks through and does not appear in screen captures,
+// so the program keeps reading the original text underneath.
+import { colours, fitSize, readingTime } from './fit.js';
+
+const stage = document.getElementById('stage'), subs = document.getElementById('subtitles');
+const css = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`;
+const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+let patch = null;
+let received = 0; // number of the newest message, so that the program knows what this window has seen
+
+/** One dialogue box. All measures arrive in this window's own pixels. */
+window.lt.on('dialogue', (d, count) => {
+  received = count;
+  if (!d) { stage.replaceChildren(); patch = null; return; }
+  const { box, nameBox, limit, lineHeight, type, style, size, lang, rtl } = d;
+  // Just after a move this window still reports its old size, so the program sends the new one.
+  const { width: innerWidth, height: innerHeight } = d.window;
+  if (!patch || patch.id !== d.id) {
+    stage.replaceChildren();
+    const root = el('patch');
+    const name = el('name'), text = el('text');
+    root.append(name, text);
+    stage.append(root);
+    patch = { id: d.id, root, name, text, font: 0 };
+  }
+  const { root, name, text } = patch;
+  const c = colours(d.color, style);
+  root.lang = lang;
+  root.dir = rtl ? 'rtl' : 'ltr';
+  root.style.background = css(c.bg, c.alpha);
+  root.style.color = css(c.fg);
+  text.textContent = d.text;
+  const showName = Boolean(d.name && nameBox);
+  name.style.display = showName ? '' : 'none';
+  if (showName) { name.textContent = d.name; name.style.color = css(c.plate ? [255, 214, 120] : colours(d.nameColor, style).fg); }
+
+  const padX = Math.max(6, lineHeight * 0.3), padY = Math.max(3, lineHeight * 0.14);
+  const inset = lineHeight * 0.2; // the boxes found reach this far beyond the letters
+  const covers = showName ? { x: Math.min(box.x, nameBox.x), y: nameBox.y, r: Math.max(box.x + box.w, nameBox.x + nameBox.w), b: box.y + box.h } : { x: box.x, y: box.y, r: box.x + box.w, b: box.y + box.h };
+  const left = Math.max(0, covers.x - padX);
+  // Use the room the game leaves on the right, as wide a margin as on the left.
+  const right = Math.min(innerWidth, Math.max(covers.r + padX, limit.r - Math.max(0, covers.x - limit.x) + padX));
+  // 'beside' keeps clear of the whole framed area: the program would otherwise read its own translation.
+  const above = style === 'beside' && innerHeight - limit.b < limit.y;
+  const below = style === 'below' || style === 'beside';
+  const top = style === 'beside' ? (above ? 2 : limit.b + 2) : below ? Math.min(innerHeight - lineHeight * 1.6, covers.b + padY) : Math.max(0, covers.y - padY);
+  const bottom = above ? limit.y - 2 : below ? innerHeight : Math.max(covers.b + padY, limit.b - padY);
+  Object.assign(root.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, minHeight: below ? '' : `${covers.b + padY - top}px`, padding: `${padY}px ${padX + inset}px` });
+
+  const base = Math.max(13, type) * size;
+  const measure = (s) => { root.style.fontSize = `${s}px`; root.style.lineHeight = '1.32'; return root.scrollHeight; };
+  // While the answer is still arriving, keep the size steady; only ever make it smaller.
+  const start = patch.font ? Math.min(patch.font, base) : base;
+  root.style.minHeight = '0';
+  // As much space between name and text as in the game, unless the text needs it.
+  const apart = showName ? box.y + lineHeight / 2 - nameBox.y - nameBox.h / 2 - 1.32 * start : 0;
+  name.style.marginBottom = `${Math.max(0, Math.min(0.6 * start, apart))}px`;
+  if (measure(start) > bottom - top) name.style.marginBottom = '0';
+  patch.font = fitSize(start, Math.min(11, start), bottom - top, measure);
+  const height = measure(patch.font);
+  if (above) root.style.top = `${Math.max(2, bottom - height)}px`;
+  if (!below) root.style.minHeight = `${covers.b + padY - top}px`;
+});
+
+/** A whole screen at once. The list grows while the translations come in; what is already there stays untouched. */
+window.lt.on('screen', (d, count) => {
+  received = count;
+  if (!d || d.blocks.length < stage.children.length) stage.replaceChildren();
+  for (const b of d?.blocks.slice(stage.children.length) ?? []) {
+    const c = colours(b.color, d.style);
+    const root = el(`patch item${b.lines > 1 ? ' wraps' : ''}`, b.text);
+    root.lang = d.lang;
+    const pad = b.color?.tight ? 0 : Math.max(3, b.lineHeight * 0.16);
+    // How much wider than the original may the translation be without running into the next text?
+    const free = (room, edge) => Math.max(0, Math.min(edge, room === null ? edge : room - 0.5 * b.lineHeight));
+    const right = free(b.roomRight, d.width - b.x - b.w), more = b.centred ? 2 * Math.min(free(b.roomLeft, b.x), right) : right;
+    const width = b.w + 2 * pad + Math.min(more, b.lines > 1 ? b.lineHeight : 0.7 * b.w + 60);
+    Object.assign(root.style, { left: `${Math.max(0, b.x - pad)}px`, top: `${Math.max(0, b.y - pad)}px`, minWidth: `${b.w + 2 * pad}px`, minHeight: `${b.h + 2 * pad}px`, padding: `0 ${pad}px`, boxSizing: 'border-box', color: css(c.fg), lineHeight: '1.25', textAlign: b.centred ? 'center' : '', justifyContent: b.centred ? 'center' : '' });
+    root.style.setProperty('--plate', css(c.bg, c.alpha)); // see overlay.css
+    root.style.setProperty('--trim', b.color?.tight ? '9%' : '0%'); // leaves the border of a button free
+    stage.append(root);
+    if (b.lines > 1) root.style.width = `${width}px`;
+    else root.style.maxWidth = `${width}px`;
+    const size = b.type * d.size;
+    const fits = (s) => { root.style.fontSize = `${s}px`; return b.lines > 1 ? root.scrollHeight : (root.scrollWidth > root.clientWidth + 1 ? 1e9 : 0); };
+    fits(fitSize(size, Math.max(9, size * 0.55), b.lines > 1 ? b.h + 2 * pad + 2 : 1, fits));
+    if (b.centred) root.style.left = `${Math.max(0, b.x + b.w / 2 - root.offsetWidth / 2)}px`;
+  }
+});
+
+let timers = [];
+/** A spoken line. { text, original, size (px), background, note } */
+window.lt.on('subtitle', (d, count) => {
+  received = count;
+  if (!d) { subs.replaceChildren(); timers.forEach(clearTimeout); timers = []; return; }
+  if (d.id && subs.lastElementChild?.dataset.id === String(d.id)) return fill(subs.lastElementChild, d);
+  for (const old of subs.children) old.classList.add('older');
+  while (subs.children.length > 1) subs.firstElementChild.remove();
+  const e = el(`subtitle${d.note ? ' note' : ''}`);
+  e.dataset.id = d.id ?? '';
+  subs.append(e);
+  return fill(e, d);
+});
+
+/** Balanced lines leave room at the sides; draw the plate only as wide as the lines really are. */
+function hug(e) {
+  e.style.width = '';
+  const lines = (node) => { const range = document.createRange(); range.selectNodeContents(node); return [...range.getClientRects()]; };
+  const rects = [e, ...e.children].flatMap((p) => [...p.childNodes]).filter((n) => n.nodeType === Node.TEXT_NODE).flatMap(lines).filter((r) => r.width), { paddingLeft, paddingRight } = getComputedStyle(e);
+  if (rects.length) e.style.width = `${Math.ceil(Math.max(...rects.map((r) => r.right)) - Math.min(...rects.map((r) => r.left)) + parseFloat(paddingLeft) + parseFloat(paddingRight)) + 1}px`;
+}
+
+function fill(e, d) {
+  e.replaceChildren(document.createTextNode(d.text));
+  if (d.original) { const o = el('original', d.original); e.prepend(o); }
+  e.lang = d.lang ?? '';
+  e.style.fontSize = `${d.size}px`;
+  e.style.background = `rgba(10,11,16,${d.background})`;
+  hug(e);
+  clearTimeout(e.timer);
+  if (d.final) {
+    e.timer = setTimeout(() => { e.remove(); if (!subs.children.length) window.lt.call('overlay-empty', received); }, readingTime(d.text) + (d.extra ?? 0));
+    timers.push(e.timer);
+  }
+}

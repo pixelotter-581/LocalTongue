@@ -1,0 +1,8 @@
+node_modules/
+engine/
+dist/
+*.log
+*.part
+/models/ocr/
+.DS_Store
+Thumbs.db

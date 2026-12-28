@@ -1,0 +1,147 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { describe, joinText, mergeRows, readDialogue, withoutSigns, readScreen, similarity, splitSpeaker, worthTranslating } from '../src/shared/layout.js';
+
+const row = (text, x, y, w, h = 30) => ({ text, x, y, w, h, conf: 0.99 });
+
+test('joins words with a space, Chinese and Japanese without, and undoes hyphenation', () => {
+  assert.equal(joinText('Move out.', 'Keep that lantern covered.'), 'Move out. Keep that lantern covered.');
+  assert.equal(joinText('気をつけて、', 'この先は危険だ。'), '気をつけて、この先は危険だ。');
+  assert.equal(joinText('the impos-', 'sible road'), 'the impossible road');
+  assert.equal(joinText('다리가', '무너졌다'), '다리가 무너졌다');
+});
+
+test('puts words on the same row together but keeps columns apart', () => {
+  assert.deepEqual(mergeRows([row('world', 110, 11, 80), row('Hello', 20, 10, 80)]).map((r) => r.text), ['Hello world']);
+  assert.equal(mergeRows([row('Attack', 20, 10, 90), row('Items', 500, 10, 80)]).length, 2);
+});
+
+test('finds the speaker in the usual places', () => {
+  const box = readDialogue([row('Captain', 40, 0, 100, 26), row('All four of you, listen. Wren goes', 20, 50, 560), row('first, then the rest.', 20, 86, 330)]);
+  assert.equal(box.speaker, 'Captain');
+  assert.equal(box.text, 'All four of you, listen. Wren goes first, then the rest.');
+  assert.equal(readDialogue([row('Ash: He still hasn’t paid.', 20, 10, 500)]).speaker, 'Ash');
+  assert.equal(readDialogue([row('【リナ】', 20, 0, 90), row('もう行くの？', 20, 40, 200)]).speaker, 'リナ');
+  assert.equal(readDialogue([row('???', 20, 0, 60, 24), row('Who goes there, at this hour of the night?', 20, 50, 560)]).speaker, '???');
+});
+
+test('a name in another colour counts as a speaker', () => {
+  const gold = { fg: [255, 214, 107] }, white = { fg: [255, 255, 255] };
+  const lines = [{ ...row('Reglok', 20, 0, 90), color: gold }, { ...row('No.', 20, 36, 60), color: white }];
+  assert.equal(readDialogue(lines).speaker, 'Reglok');
+  assert.equal(readDialogue(lines.map((l) => ({ ...l, color: white }))).speaker, '');
+});
+
+test('does not mistake ordinary text for a speaker', () => {
+  assert.equal(splitSpeaker([row('Fine.', 20, 0, 80), row('I will put it on your tab, as always.', 20, 36, 500)]).speaker, '');
+  assert.equal(readDialogue([row('We did. She says', 20, 0, 260), row('you weren’t there.', 20, 36, 280)]).text, 'We did. She says you weren’t there.');
+  assert.equal(readDialogue([row('Time left: 30', 20, 0, 260)]).speaker, '');
+});
+
+test('keeps menu entries apart and paragraphs together', () => {
+  const menu = readScreen([row('New Game', 100, 100, 150), row('Continue', 100, 140, 140), row('Settings', 100, 180, 135), row('Quit', 100, 220, 60)]);
+  assert.deepEqual(menu.map((b) => b.text), ['New Game', 'Continue', 'Settings', 'Quit']);
+  const para = readScreen([row('Bring the smith three pieces of iron from the', 100, 100, 640), row('mine north of the village, then come back to', 100, 136, 620), row('collect your reward.', 100, 172, 280)]);
+  assert.equal(para.length, 1);
+  assert.equal(para[0].lines, 3);
+});
+
+test('skips numbers and symbols', () => {
+  assert.equal(worthTranslating('120 / 450'), false);
+  assert.equal(worthTranslating('LV'), true);
+  assert.equal(worthTranslating('X'), false);
+  assert.equal(worthTranslating('剣'), true);
+});
+
+test('similarity', () => {
+  assert.equal(similarity('abc', 'abc'), 1);
+  assert.ok(similarity('The bridge is out.', 'The bridge is out') > 0.94);
+  assert.ok(similarity('The bridge is out.', 'Where is Wren?') < 0.5);
+});
+
+test('leaves out arrows and stray dots, but not a line made of dots', () => {
+  const box = [row('•.', 138, 20, 14, 12), row('Then carry her. It\'s not that deep.', 140, 60, 420), row('V', 1100, 120, 16, 16)];
+  assert.equal(readDialogue(box).text, 'Then carry her. It\'s not that deep.');
+  assert.equal(readDialogue(box).speaker, '');
+  assert.equal(readDialogue([row('Who goes there? ▼', 140, 60, 420)]).text, 'Who goes there?');
+  assert.equal(readDialogue([row('…!?', 140, 60, 60)]).text, '…!?');
+  assert.equal(readDialogue([row('Wren goes first, then the rest.', 140, 60, 420), row('1', 1132, 110, 14, 14)]).text, 'Wren goes first, then the rest.');
+  assert.equal(readDialogue([row('How many are left of them, then?', 140, 60, 420), row('5', 140, 100, 14)]).text, 'How many are left of them, then? 5');
+  assert.equal(readDialogue([row('How many are left of them, then?', 140, 60, 420), row('No', 332, 100, 36)]).text, 'How many are left of them, then? No');
+  assert.deepEqual(withoutSigns([row('待って', 140, 20, 90), row('……', 140, 60, 60)]).map((l) => l.text), ['待って', '……']);
+});
+
+test('rows of a table stay apart, two columns of running text do not break up', () => {
+  const table = [row('Rusty key', 420, 110, 90, 24), row('Opens something in the old mill.', 630, 110, 270, 24), row('Healing potion', 420, 148, 130, 24), row('Restores 50 health over ten seconds.', 630, 148, 305, 25), row('Wolf pelt', 420, 186, 80, 26), row('The tanner pays well for these.', 630, 186, 290, 24)];
+  const read = readScreen(table);
+  assert.equal(read.length, 6);
+  assert.equal(new Set(read.map((b) => b.lineHeight)).size, 1);
+  const columns = [row('I waited for you at the old bridge', 100, 100, 300), row('The captain says that the road to', 500, 100, 300), row('until the lamps went out.', 100, 136, 220), row('the north has been closed.', 500, 136, 230)];
+  assert.deepEqual(readScreen(columns).map((b) => b.text), ['I waited for you at the old bridge until the lamps went out.', 'The captain says that the road to the north has been closed.']);
+});
+
+test('a light taken for a letter is left out, a short word in the colour of the text is not', () => {
+  const white = { fg: [255, 255, 255] }, dim = { fg: [136, 126, 105] };
+  const line = { ...row('Where were you when the mill burned down?', 140, 60, 520), color: white };
+  assert.equal(readDialogue([line, { ...row('6', 900, 60, 16), color: dim, conf: 0.7 }]).text, line.text);
+  assert.equal(readDialogue([line, { ...row('No', 140, 100, 40), color: white }]).text, `${line.text} No`);
+  assert.equal(readDialogue([{ ...row('6', 900, 60, 16), color: dim }]).text, '6');
+});
+
+test('sees which labels are centred, how much room they have, and leaves a logo out', () => {
+  const buttons = readScreen([row('NEW GAME', 700, 400, 220), row('CONTINUE', 710, 480, 200), row('LOAD', 760, 560, 100)]);
+  assert.deepEqual(buttons.map((b) => b.centred), [true, true, true]);
+  const list = readScreen([row('Music Volume', 100, 100, 200), row('Resolution', 100, 160, 150), row('1920x1080 60 Hz High', 420, 160, 260), row('Fullscreen Mode', 100, 220, 230)]);
+  assert.deepEqual(list.map((b) => b.centred), [false, false, true, false]);
+  assert.equal(list[1].roomRight, 170);
+  assert.equal(list[2].roomLeft, 170);
+  assert.equal(list[0].roomRight, null);
+  const para = readScreen([row('Bring the smith three pieces of iron from the', 100, 100, 640), row('mine north of the village, then come back to', 100, 136, 620), row('collect your reward.', 100, 172, 280)]);
+  assert.equal(para[0].centred, false);
+  const title = [row('THE MURDER', 1000, 100, 600, 120), row('NEW GAME', 700, 400, 220), row('CONTINUE', 710, 480, 200), row('OPTIONS', 700, 560, 180), row('EXIT GAME', 1000, 560, 200)];
+  assert.deepEqual(readScreen(title, 1080).map((b) => b.text), ['NEW GAME', 'CONTINUE', 'OPTIONS', 'EXIT GAME']);
+  assert.equal(readScreen([row('CHAPTER ONE', 600, 400, 700, 120), row('The long way home', 700, 560, 500, 40)], 1080).length, 2);
+});
+
+test('takes arrows beside a name off', () => {
+  const rows = [row('CONDUCTOR>>>>', 20, 0, 220, 26), row('Thank you, my wife is very excited about it.', 20, 50, 640), row('She has the tickets.', 20, 86, 300)];
+  assert.equal(readDialogue(rows).speaker, 'CONDUCTOR');
+  assert.equal(readDialogue([row('>CONDUCTOR>', 20, 0, 220, 26), ...rows.slice(1)]).speaker, 'CONDUCTOR');
+});
+
+test('a box without a single letter counts as empty', () => {
+  const c = { fg: [255, 255, 255], bg: [0, 0, 0], contrast: 200 };
+  assert.equal(describe([{ ...row('0', 300, 40, 20), color: c }]).text, '');
+  assert.equal(describe([{ ...row('……', 300, 40, 60), color: c }]).text, '');
+  assert.equal(describe([{ ...row('3 coins!', 300, 40, 120), color: c }]).text, '3 coins!');
+});
+
+test('rows of one list get one type size, whatever else is on the screen', () => {
+  const list = [row('Rusty key', 420, 200, 120, 31), row('Healing potion', 421, 250, 160, 27), row('Wolf pelt', 420, 300, 110, 30), row('Broken lantern', 422, 350, 165, 25)];
+  const icons = Array.from({ length: 8 }, (_, i) => row(`Shortcut ${'abcdefgh'[i]}`, 10 + 7 * i, 100 + 90 * i, 70 + 3 * i, 21));
+  const sizes = readScreen([...list, ...icons]).filter((b) => b.x > 400).map((b) => b.lineHeight);
+  assert.equal(new Set(sizes).size, 1);
+});
+
+
+test('a menu of two-character words is read completely', () => {
+  const at = (text, x, y, w = 60, h = 35) => ({ text, x, y, w, h, conf: 0.999, size: 26 });
+  const lines = [at('帰り道の物語を読みますか', 664, 249, 300, 32), at('設定', 710, 541), at('地図', 1200, 700), at('装備', 90, 420), at('はじめから', 674, 340, 130)];
+  assert.deepEqual(readScreen(lines, 1080).map((b) => b.text).sort(), lines.map((l) => l.text).sort());
+});
+
+test('a short name on a plate of its own above the text is not taken for an arrow', () => {
+  const at = (text, x, y, w, h = 34, conf = 0.99) => ({ text, x, y, w, h, conf, size: 26 });
+  const text = [at('橋の上で待っているから、', 40, 70, 420), at('灯りが消える前に来て。', 40, 112, 400)];
+  assert.equal(readDialogue([at('ミラ', 150, 14, 60), ...text]).speaker, 'ミラ');
+  assert.equal(withoutSigns([...text, at('マ', 980, 150, 24, 24, 0.97)]).length, 2, 'the arrow in the corner still goes');
+});
+
+test('two sizes of type that happen to start at the same place are kept apart', () => {
+  const at = (text, x, y, w, h, size) => ({ text, x, y, w, h, size, conf: 1 });
+  const lines = [at('New game', 675, 341, 131, 33, 25.8), at('Continue the journey', 615, 408, 251, 34, 25), at('Settings', 689, 545, 102, 35, 26.9), at('Credits', 628, 617, 67, 22, 19.4), at('Press any key to begin', 120, 745, 162, 21, 15.4)];
+  const read = readScreen(lines, 1080, 1920), of = (text) => read.find((b) => b.text === text);
+  assert.equal(of('Credits').size, 19.4);
+  assert.equal(of('Settings').centred, true);
+  assert.equal(of('Press any key to begin').centred, false, 'at the left edge texts start flush');
+});

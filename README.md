@@ -1,0 +1,102 @@
+<p align="center"><img src="assets/icon.svg" width="72" alt=""></p>
+<h1 align="center">LocalTongue</h1>
+<p align="center">Play games in your language. Translates the text on screen <b>and the voices</b>, on your own computer.</p>
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
+
+![A line of dialogue before and after](docs/dialogue.jpg)
+
+- **Free, no account, no key, no cloud.** One download, then it works without internet. Nothing you see or hear leaves your computer.
+- **Dialogue in place.** Draw a frame around the text box once. Every new line is replaced by its translation, in the game's own colours.
+- **Voices and cutscenes.** Listens to the sound your computer plays and subtitles what is said, also over music.
+- **It follows the conversation.** Earlier lines and the speaker's name go into the translation, and names stay the same throughout a game.
+- **No graphics card needed.** It runs on two to four processor threads at low priority, so the graphics card stays free for the game.
+
+## Download
+
+1. Get `LocalTongue-…-win-x64.zip` from the [releases](../../releases) and unpack it anywhere.
+2. Start `LocalTongue.exe`. The first time, press **Download**: this fetches the translation model (1.35 GB) from its publisher.
+3. Start your game in borderless or windowed mode and press <kbd>Alt</kbd>+<kbd>1</kbd>. Draw a frame around the place where the dialogue appears, including the speaker's name. That's all.
+
+Windows 10 (2004 or later) or 11, 64-bit, 8 GB of memory. To remove the program, delete its folder and `%LOCALAPPDATA%\LocalTongue`.
+
+The program is not signed, because certificates cost money. Windows may therefore show a blue warning at the first start: *More info → Run anyway*. The programs inside, Electron and llama.cpp, are the unchanged files of their projects; everything written for LocalTongue is readable JavaScript in `resources/app`.
+
+## Keys
+
+| | |
+|---|---|
+| <kbd>Alt</kbd>+<kbd>1</kbd> | Frame the dialogue |
+| <kbd>Alt</kbd>+<kbd>2</kbd> | Translate the whole screen once: menus, letters, item lists. Again to close |
+| <kbd>Alt</kbd>+<kbd>3</kbd> | Voices on or off (the speech model, 438 MB, is fetched the first time) |
+| <kbd>Alt</kbd>+<kbd>`</kbd> | Pause and hide everything, or continue |
+
+All keys can be changed in the settings.
+
+![A title screen before and after](docs/screen.jpg)
+
+![The main window](docs/window.png)
+
+## Languages
+
+| | |
+|---|---|
+| **Into** | English, Chinese (simplified, traditional), Japanese, Korean, Russian, Spanish, Portuguese, German, French, Italian, Polish, Turkish, Dutch, Czech, Hungarian, Ukrainian, Vietnamese, Indonesian, Arabic, Thai |
+| **From text on screen** | English, Chinese, Japanese, Korean, Russian, Ukrainian and languages with Latin letters |
+| **From voices** | English, Chinese, Japanese, Korean, Spanish, Portuguese, German, French, Italian, Polish, Dutch, Vietnamese, Arabic |
+
+The window itself speaks English, Chinese (simplified, traditional), Japanese, Korean, German, French, Spanish, Portuguese, Russian, Italian and Polish. Most of these texts were written by an AI and not yet read by native speakers; [corrections](CONTRIBUTING.md) are welcome.
+
+## How good, how fast
+
+Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, next to an animated test scene that kept its 60 frames per second:
+
+| | |
+|---|---|
+| **Text recognition** | 179 of 181 lines right to the letter: English, German, Russian, Japanese and Korean, in boxes, on glass and straight on a moving picture |
+| **Dialogue** | first words about a second after the line has finished appearing, complete after 1.7 seconds (median); 33 of 40 lines within two seconds, all within three |
+| **Voices** | subtitle complete 1.2 to 2.3 seconds after the sentence, also with music |
+| **Whole screen** | read after 2.7 seconds; usual menu words appear at once, a page with 27 texts, half of them sentences, is complete after 13 |
+| **Memory** | 2.5 GB, with voices 3.4 GB; none on the graphics card |
+| **Endurance** | one hour of dialogue and voices without a fault, memory use did not grow |
+| **Translation** | COMET-22 score 85.4 of 100 for 360 lines of game dialogue from English into Chinese, Japanese, Russian, German, Spanish and Polish, against the human translations |
+
+So far it has been tried with one commercial game and with the stand-in game in this repository. Reports on other games are welcome, best with a picture of the dialogue box.
+
+What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are not translated; several people talking at once end up in one subtitle. Games that run in *exclusive* full screen cover the translations; choose borderless.
+
+## Is this allowed in online games?
+
+LocalTongue reads the screen and the sound like a recording program does. It does not touch the game's files or memory and sends it no input. It cannot promise what an anti-cheat system or the rules of a particular game make of any overlay; if your account matters to you, check the rules first.
+
+## How it works
+
+```
+screen ─► letters changed? ─► text recognition ─► who speaks, what is said ─┐
+          (PP-OCR, ONNX Runtime)                                             ├─► Hy-MT3 1.8B ─► overlay
+sound  ─► somebody speaking? ─► speech recognition ─────────────────────────┘   (llama.cpp)
+          (Silero VAD)          (Cohere Transcribe 2 Nano, llama.cpp)
+```
+
+- After the first reading the program knows the colour of the text and watches only pixels of that colour. So it notices that a line is finished even while the picture behind it moves.
+- Once a line is shown, several pictures of it are combined into one in which only what stands still is left, and that one is read as well. It mends letters that a passing light had spoiled.
+- The dialogue is sent to the model as a running script. The engine keeps what it has already read, so ten earlier lines cost nothing extra. Once a speaker's name has been translated, every answer starts with it.
+- Where a game speaks its lines aloud, the voice says what the framed text says. So speech gets a subtitle only if it comes long after the line appeared, or if there is no text.
+- Repeated lines come from memory, without calculation. Words that all menus share, such as “New Game”, come from [a small table](src/shared/menu.js): standing alone they are easily mistranslated.
+- The overlay is left out of screen captures, so the program never reads its own translation. If you want it in your stream, there is a setting; the translation then appears beside the frame.
+
+## From source
+
+```
+git clone https://github.com/pixelotter-581/LocalTongue
+cd LocalTongue
+npm install
+npm run setup     # text recognition models and llama.cpp, from their publishers, checked by SHA-256
+npm start
+npm test
+```
+
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 3,500 lines of plain JavaScript.
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE). The models and libraries have their own free licences, see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). LocalTongue is not connected with their publishers.

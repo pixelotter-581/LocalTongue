@@ -1,0 +1,162 @@
+[
+ {
+  "speaker": "Captain",
+  "text": "All four of you, listen. Wren goes first, then the rest."
+ },
+ {
+  "speaker": "Captain",
+  "text": "You're the best I've got left, so don't make me regret it."
+ },
+ {
+  "speaker": "Captain",
+  "text": "Wren, if the bridge goes, forget the cart and swim for the bank."
+ },
+ {
+  "speaker": "Soldier",
+  "text": "She can't swim, sir."
+ },
+ {
+  "speaker": "Captain",
+  "text": "Then carry her. It's not that deep."
+ },
+ {
+  "speaker": "Soldier",
+  "text": "Wren's afraid of the dark, too."
+ },
+ {
+  "speaker": "Captain",
+  "text": "Everyone's afraid of something. I'm afraid of paperwork."
+ },
+ {
+  "speaker": "Captain",
+  "text": "Move out. And keep that lantern covered."
+ },
+ {
+  "speaker": "Owner",
+  "text": "Ash, two of the usual, and one for the gentleman."
+ },
+ {
+  "speaker": "Ash",
+  "text": "He still hasn't paid for the last three."
+ },
+ {
+  "speaker": "Gentleman",
+  "text": "I will, when the ship comes in."
+ },
+ {
+  "speaker": "Owner",
+  "text": "That's what you said last spring."
+ },
+ {
+  "speaker": "Gentleman",
+  "text": "And did I lie?"
+ },
+ {
+  "speaker": "Owner",
+  "text": "The ship sank. Ash saw it herself."
+ },
+ {
+  "speaker": "Gentleman",
+  "text": "Then I'd better drink slowly."
+ },
+ {
+  "speaker": "Owner",
+  "text": "Fine. I'll put it on your tab."
+ },
+ {
+  "speaker": "Officer",
+  "text": "Where were you when the mill burned down?"
+ },
+ {
+  "speaker": "Suspect",
+  "text": "Asleep. Ask my wife."
+ },
+ {
+  "speaker": "Officer",
+  "text": "We did. She says you weren't."
+ },
+ {
+  "speaker": "Suspect",
+  "text": "...She said that?"
+ },
+ {
+  "speaker": "Officer",
+  "text": "She also gave us the boots. They still smell of oil."
+ },
+ {
+  "speaker": "Suspect",
+  "text": "Those aren't mine."
+ },
+ {
+  "speaker": "Officer",
+  "text": "Funny. Your daughter says they are."
+ },
+ {
+  "speaker": "Suspect",
+  "text": "Leave her out of this."
+ },
+ {
+  "speaker": "Miner",
+  "text": "Unit Seven, are you still with me?"
+ },
+ {
+  "speaker": "Unit Seven",
+  "text": "Barely. My left arm is not responding."
+ },
+ {
+  "speaker": "Miner",
+  "text": "Can you fix it?"
+ },
+ {
+  "speaker": "Unit Seven",
+  "text": "I could, if you hadn't sold the spare."
+ },
+ {
+  "speaker": "Miner",
+  "text": "We needed the money for your battery!"
+ },
+ {
+  "speaker": "Unit Seven",
+  "text": "Then we are even."
+ },
+ {
+  "speaker": "Miner",
+  "text": "There's a draft. It must lead outside."
+ },
+ {
+  "speaker": "Unit Seven",
+  "text": "After you. My lamp is brighter, but you are cheaper to replace."
+ },
+ {
+  "speaker": "Host",
+  "text": "You're leaving tonight, aren't you? All of you."
+ },
+ {
+  "speaker": "Friend",
+  "text": "Only Rook. The rest of us are staying."
+ },
+ {
+  "speaker": "Host",
+  "text": "He didn't tell me."
+ },
+ {
+  "speaker": "Friend",
+  "text": "He asked me not to."
+ },
+ {
+  "speaker": "Host",
+  "text": "And you're telling me anyway."
+ },
+ {
+  "speaker": "Friend",
+  "text": "You'd have found out at breakfast."
+ },
+ {
+  "speaker": "Host",
+  "text": "Give him this. It was his mother's."
+ },
+ {
+  "speaker": "Friend",
+  "text": "I'll see that he gets it."
+ }
+]

@@ -1,0 +1,27 @@
+# Builds the zip for players from this source, on GitHub's own computer, whenever a version tag is pushed.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write      # to publish the release
+  id-token: write      # to sign where the zip comes from:
+  attestations: write  # gh attestation verify LocalTongue-….zip --repo pixelotter-581/LocalTongue
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run setup
+      - run: npm test
+      - run: npm run pack
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*.zip
+      - run: gh release create $env:GITHUB_REF_NAME (Get-Item dist/*.zip, dist/*.sha256).FullName --title "LocalTongue $($env:GITHUB_REF_NAME.TrimStart('v'))" --notes-file docs/release-notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}

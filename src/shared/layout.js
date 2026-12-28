@@ -1,0 +1,242 @@
+// From recognised lines to things worth translating: rows, paragraphs, and who is speaking.
+
+const CJK = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]/;
+const ENDS = /[.!?…。！？♪~～"”’」』)\]]$/;
+
+export const isCjk = (ch) => CJK.test(ch);
+
+/** Join two pieces of text the way the script wants it: no space between Chinese or Japanese. */
+export function joinText(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  if (/[\p{L}]-$/u.test(a) && /^\p{Ll}/u.test(b)) return a.slice(0, -1) + b;
+  return isCjk(a.at(-1)) && isCjk(b[0]) ? a + b : `${a} ${b}`;
+}
+
+const union = (a, b) => {
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};
+
+/** Put boxes that sit side by side on the same row together, if the gap is an ordinary word gap. */
+export function mergeRows(lines, maxGap = 1.6) {
+  const rows = [];
+  for (const l of [...lines].sort((a, b) => a.x - b.x)) {
+    const row = rows.find((r) => {
+      const over = Math.min(r.y + r.h, l.y + l.h) - Math.max(r.y, l.y);
+      const gap = l.x - (r.x + r.w);
+      return over > 0.6 * Math.min(r.h, l.h) && gap < maxGap * Math.min(r.h, l.h) && gap > -0.5 * l.h
+        && Math.max(r.h, l.h) < 1.7 * Math.min(r.h, l.h);
+    });
+    if (row) Object.assign(row, { size: l.w > row.w ? l.size : row.size }, union(row, l), { text: joinText(row.text, l.text), conf: Math.min(row.conf, l.conf) });
+    else rows.push({ ...l });
+  }
+  return rows.sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+const middleOf = (list) => [...list].sort((p, q) => p - q)[list.length >> 1] ?? 0;
+/** Size of the type in these rows. Where the letters could not be measured, the height of the box has to do. */
+const typeOf = (rows) => middleOf(rows.map((r) => r.size).filter(Boolean)) || 0.76 * middleOf(rows.map((r) => r.h));
+
+/** Largest difference in one channel between two colours, 0..255; 0 if one is unknown. */
+export function colorDistance(a, b) {
+  return a && b ? Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) : 0;
+}
+
+/** Text that is only digits, symbols or a lone letter needs no translation. */
+export function worthTranslating(text) {
+  const letters = text.match(/\p{L}/gu)?.length ?? 0;
+  return letters >= 2 || (letters === 1 && isCjk(text.match(/\p{L}/u)[0]));
+}
+
+/**
+ * Take the speaker's name off the top of a dialogue box. Games write it as a short first line
+ * of its own, as "Name: text", or as 【Name】.
+ */
+export function splitSpeaker(rows) {
+  if (!rows.length) return { speaker: '', rows };
+  const first = rows[0].text.trim();
+  const tagged = first.match(/^[【\[](.{1,20}?)[】\]]\s*(.*)$/u);
+  if (tagged) {
+    const rest = tagged[2] ? [{ ...rows[0], text: tagged[2] }, ...rows.slice(1)] : rows.slice(1);
+    return { speaker: tagged[1].trim(), rows: rest, nameRow: rows[0] };
+  }
+  const inline = first.match(/^(\p{Lu}[\p{L}\p{M}'’.\- ]{0,23}|[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}\p{Script=Hangul}ー・]{1,10})\s?[:：]\s*(\S.*)$/u);
+  if (inline && inline[1].trim().split(/\s+/).length <= 3 && worthTranslating(inline[2])) {
+    return { speaker: inline[1].trim(), rows: [{ ...rows[0], text: inline[2] }, ...rows.slice(1)], nameRow: null };
+  }
+  if (rows.length < 2) return { speaker: '', rows };
+  const name = first.replace(/[:：]$/, '').replace(/^[\s<>«»‹›|]+|[\s<>«»‹›|]+$/gu, '').replace(/^[^\p{L}\p{N}?？]{1,2}(?=\p{L}{2})/u, '').trim(); // a speck in front is not part of it
+  const [a, b] = rows;
+  const short = [...name].length <= (isCjk(name[0] ?? '') ? 10 : 24) && name.split(/\s+/).length <= 4;
+  const looksLikeName = /^[\p{Lu}\p{Lo}\d?？]/u.test(name) && (!ENDS.test(name) || /^[?？]+$/.test(name) || /\b(Mr|Mrs|Ms|Dr|St)\.$/.test(name)) && !/[,;，、]/.test(name);
+  if (!short || !looksLikeName) return { speaker: '', rows };
+  const gap = b.y - (a.y + a.h);
+  const next = rows[2] ? rows[2].y - (b.y + b.h) : 0;
+  const apart = gap > 0.45 * b.h || (rows[2] && gap > next + 0.25 * b.h);
+  const differs = Math.abs(a.h - b.h) > 0.18 * Math.max(a.h, b.h);
+  const shifted = Math.abs(a.x - b.x) > 0.9 * b.h;
+  const muchShorter = a.w < 0.45 * Math.max(...rows.slice(1).map((r) => r.w));
+  const recoloured = colorDistance(a.color?.fg, b.color?.fg) > 55;
+  if (/[:：]$/.test(first) || recoloured || (muchShorter && (apart || differs || shifted))) {
+    return { speaker: name, rows: rows.slice(1), nameRow: a };
+  }
+  return { speaker: '', rows };
+}
+
+/** Arrows and other signs that ask for the next page, as the recogniser sees them. */
+const SIGN = /^[VvYyTtAΔ∇▼▽▾▿▲△▶▷►▸◀◆◇●○■□•·∙»>v⌄∨˅*+_|\-–—=~.,:;'"`°]{1,2}$/u;
+
+const count = (s) => s.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+/**
+ * Leave out what is not part of the line: rows without a single letter or digit, lone signs that stand apart
+ * at the end, and arrows or lights that were taken for letters: one or two uncertain characters next to well-read text.
+ * A line that consists of nothing else, such as "…!?", stays.
+ * On a whole screen short texts stand anywhere, and in Japanese or Chinese most of a menu is words of two characters.
+ */
+export function withoutSigns(lines, { screen = false } = {}) {
+  const long = lines.filter((l) => count(l.text) >= 6 && l.conf > 0.9);
+  const speck = (l) => long.length > 0 && count(l.text) <= 2 && (l.conf < 0.8 || (!screen && l.conf < 0.93 && long.every((o) => colorDistance(o.color?.fg, l.color?.fg) > 60)));
+  // The arrow for the next page stands by itself, in the corner or below the text: not beside it, not flush with it, not centred.
+  // What stands above the text may be a short name on a plate of its own.
+  const text = lines.filter((l) => count(l.text) >= 4), H = text.map((l) => l.h).sort((a, b) => a - b)[text.length >> 1];
+  const left = Math.min(...text.map((l) => l.x)), middle = (Math.min(...text.map((l) => l.x)) + Math.max(...text.map((l) => l.x + l.w))) / 2;
+  const top = Math.min(...text.map((l) => l.y));
+  const apart = (l) => !screen && text.length > 0 && count(l.text) <= 2 && l.y + l.h / 2 > top && Math.abs(l.x - left) > 1.5 * H && Math.abs(l.x + l.w / 2 - middle) > 1.5 * H
+    && !text.some((o) => Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.5 * Math.min(o.h, l.h) && Math.max(l.x - o.x - o.w, o.x - l.x - l.w) < 2 * H);
+  const words = lines.filter((l) => count(l.text) && !SIGN.test(l.text.trim()) && !speck(l) && !apart(l));
+  if (!words.length) return lines;
+  const end = Math.max(...words.map((l) => l.y + l.h));
+  return lines.filter((l) => {
+    if (words.includes(l)) return true;
+    // "…" may be the last row of a line; a lone arrow or dot never is.
+    return /^[.…!?！？。・]{2,}$/.test(l.text.trim()) && l.y < end + 2 * l.h;
+  });
+}
+
+/** A framed dialogue box: one speaker, one paragraph. */
+export function readDialogue(lines) {
+  const { speaker, rows, nameRow } = splitSpeaker(mergeRows(withoutSigns(lines), 3));
+  const text = rows.reduce((s, r) => joinText(s, r.text.trim()), '').replace(/^[,.;:·•]\s+(?=\p{L})/u, '').replace(/\s*[▼▽▾▿▶▷►▸◆◇●■□⌄∨˅•»]+$/u, '');
+  const box = rows.length ? rows.reduce(union) : null;
+  const lineHeight = middleOf(rows.map((r) => r.h));
+  return { speaker, text, box, nameBox: nameRow ? { x: nameRow.x, y: nameRow.y, w: nameRow.w, h: nameRow.h } : null, lineHeight, size: typeOf(rows), rows: rows.length };
+}
+
+/** Everything the watcher and the display need to know about a dialogue box that has just been read. */
+export function describe(lines) {
+  const colours = [];
+  // The colour of the text first, then those of other rows, such as the speaker's name.
+  for (const l of [...lines].sort((a, b) => b.w - a.w)) if (l.color.contrast > 25 && colours.length < 3 && !colours.some((c) => colorDistance(c.fg, l.color.fg) < 30)) colours.push(l.color);
+  const found = readDialogue(lines);
+  if (!/\p{L}/u.test(found.text)) found.text = ''; // "…", a number or a light in the picture: nothing to translate
+  return { ...found, colours, color: colours[0], nameColor: lines[0]?.color, conf: lines.reduce((s, l) => s + l.conf, 0) / Math.max(1, lines.length) };
+}
+
+/**
+ * A whole screen: group rows into paragraphs, but keep menu entries apart.
+ * @param {number} [height]  of the display; with it, lettering of a size that only logos have is left out
+ */
+export function readScreen(lines, height = 0, width = 0) {
+  const rows = mergeRows(withoutSigns(lines, { screen: true }));
+  const blocks = [];
+  const middle = (r) => r.y + r.h / 2;
+  // Something else stands at exactly the same height: probably a row of a table, such as item, description, number.
+  const inTable = new Set(rows.filter((r) => rows.some((o) => o !== r && Math.abs(middle(o) - middle(r)) < 0.2 * Math.min(o.h, r.h) && (o.x > r.x + r.w || o.x + o.w < r.x))));
+  for (const r of rows) {
+    const b = blocks.findLast((c) => {
+      const last = c.rows.at(-1);
+      const gap = r.y - (last.y + last.h);
+      const h = Math.min(last.h, r.h);
+      if (gap > 0.85 * h || gap < -0.5 * h || Math.max(last.h, r.h) > 1.45 * h) return false;
+      if (inTable.has(last) && inTable.has(r) && !/^\p{Ll}/u.test(r.text) && (ENDS.test(last.text) || !isCjk(r.text[0]))) return false;
+      const left = Math.abs(last.x - r.x) < 1.2 * h;
+      const centred = Math.abs(last.x + last.w / 2 - (r.x + r.w / 2)) < 1.2 * h;
+      if (!left && !centred && !(c.rows.length === 1 && Math.abs(last.x - r.x) < 3.5 * h)) return false;
+      // Would the next word have fitted on the line above? Then the break was meant: a list, not a paragraph.
+      const right = Math.max(c.x + c.w, r.x + r.w);
+      const per = r.w / Math.max(1, [...r.text].length);
+      const word = isCjk(r.text[0]) ? 2 : (r.text.split(' ')[0].length + 1);
+      const fits = right - (last.x + last.w) > word * per * 1.6 + 0.4 * h;
+      const runsOn = !ENDS.test(last.text) && (/^\p{Ll}/u.test(r.text) || /[,;，、]$/.test(last.text));
+      if (runsOn) return !fits || last.text.length > 12;
+      // Short rows that each start afresh and end without punctuation are entries of a list.
+      const brief = isCjk(last.text[0]) ? [...last.text].length <= 8 : last.text.length < 24 && last.text.split(' ').length <= 3;
+      return !fits && !(brief && !ENDS.test(last.text));
+    });
+    if (b) { Object.assign(b, union(b, r)); b.rows.push(r); } else blocks.push({ x: r.x, y: r.y, w: r.w, h: r.h, rows: [r] });
+  }
+  // Rows of the same type size are measured slightly differently each time; give those that stand in line with each other the middle value.
+  const heights = blocks.map((b) => middleOf(b.rows.map((r) => r.h))), sizes = blocks.map((b) => typeOf(b.rows));
+  const usual = (values, n, most) => {
+    const b = blocks[n], line = (o) => Math.min(Math.abs(o.x - b.x), Math.abs(o.x + o.w / 2 - b.x - b.w / 2)) < 0.5 * heights[n];
+    const group = values.filter((_, i) => line(blocks[i]));
+    let v = values[n];
+    for (let i = 0; i < 5; i++) v = middleOf(group.filter((o) => o > v / most && o < v * most)) || v;
+    return v;
+  };
+  const typical = middleOf(heights);
+  const logo = (h) => height > 0 && blocks.length > 3 && h > 0.06 * height && h > 2.4 * typical;
+  return blocks
+    .map((b, n) => {
+      const { rows: rs, ...box } = b;
+      return {
+        ...box,
+        text: rs.reduce((s, r) => joinText(s, r.text.trim()), ''),
+        lineHeight: usual(heights, n, 1.3),
+        size: usual(sizes, n, 1.15),
+        lines: rs.length,
+        color: rs.reduce((a, r) => (r.w > a.w ? r : a)).color,
+        ...alignment(b, blocks, width),
+      };
+    })
+    .filter((b) => worthTranslating(b.text) && !logo(b.lineHeight));
+}
+
+/**
+ * Is the text set from the left or around its middle, as on a button? And how much room is there on both sides
+ * before the next text? A translation is often longer than the original.
+ */
+function alignment(b, blocks, width) {
+  const h = b.rows[0].h, near = (f) => {
+    const others = b.rows.length > 1 ? b.rows.slice(1) : blocks.filter((o) => o !== b);
+    return others.filter((o) => Math.abs(f(o) - f(b.rows.length > 1 ? b.rows[0] : b)) < 0.35 * Math.min(h, o.h)).length;
+  };
+  const left = near((o) => o.x), middle = near((o) => o.x + o.w / 2);
+  const beside = blocks.filter((o) => o !== b && Math.min(o.y + o.h, b.y + b.h) - Math.max(o.y, b.y) > 0.2 * Math.min(o.h, b.h));
+  const roomRight = Math.min(...beside.filter((o) => o.x >= b.x + b.w).map((o) => o.x - b.x - b.w));
+  const roomLeft = Math.min(...beside.filter((o) => o.x + o.w <= b.x).map((o) => b.x - o.x - o.w));
+  const alone = left === 0 && b.rows.length === 1 && !(b.x < 0.15 * width); // without neighbours; at the left edge of the screen texts start flush
+  return { centred: middle > left || alone, roomLeft: Number.isFinite(roomLeft) ? roomLeft : null, roomRight: Number.isFinite(roomRight) ? roomRight : null };
+}
+
+/** Edit-distance similarity, 0..1, on short strings. Used to ignore flicker in recognition. */
+export function similarity(a, b) {
+  if (a === b) return 1;
+  const m = a.length, n = b.length;
+  if (!m || !n) return 0;
+  if (Math.abs(m - n) > 0.6 * Math.max(m, n)) return Math.min(m, n) / Math.max(m, n) / 2;
+  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[n] / Math.max(m, n);
+}
+
+/** Is b the line a, only further typed out? */
+export const grown = (a, b) => b.length > a.length + 1 && similarity(a.slice(0, -1), b.slice(0, a.length - 1)) >= 0.94 && /[\p{L}\p{N}]/u.test(b.slice(a.length));
+
+const numbers = (s) => s.match(/\d+/g) ?? [];
+/** A speck in the picture is easily read as a lone digit or sign at either end. */
+const core = (s) => s.replace(/^\s*[^\p{L}]{1,2}\s+(?=\p{L})|\s+[^\p{L}]{1,2}\s*$/gu, '');
+/** The same text with only a lone sign or digit more at one end. */
+export const onlySpeck = (a, b) => core(b) === a || core(b) === core(a);
+/** Two readings of one and the same line may differ in a letter, but not in a number. */
+export function sameLine(a, b) {
+  if (a === b) return true;
+  const same = (p, q) => p.length > 6 && q.length > 6 && similarity(p, q) >= 0.94 && numbers(p).join() === numbers(q).join();
+  // Only one of the two may have the speck: "5 coins" and "6 coins" are different lines.
+  return same(a, b) || (a.length > 16 && b.length > 16 && (same(core(a), b) || same(a, core(b))));
+}
