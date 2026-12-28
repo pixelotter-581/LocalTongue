@@ -23,7 +23,7 @@ The program is not signed, because certificates cost money. Windows may therefor
 
 ## Keys
 
-| | |
+| Key | What it does |
 |---|---|
 | <kbd>Alt</kbd>+<kbd>1</kbd> | Frame the dialogue |
 | <kbd>Alt</kbd>+<kbd>2</kbd> | Translate the whole screen once: menus, letters, item lists. Again to close |
@@ -38,7 +38,7 @@ All keys can be changed in the settings.
 
 ## Languages
 
-| | |
+| | Languages |
 |---|---|
 | **Into** | English, Chinese (simplified, traditional), Japanese, Korean, Russian, Spanish, Portuguese, German, French, Italian, Polish, Turkish, Dutch, Czech, Hungarian, Ukrainian, Vietnamese, Indonesian, Arabic, Thai |
 | **From text on screen** | English, Chinese, Japanese, Korean, Russian, Ukrainian and languages with Latin letters |
@@ -50,13 +50,13 @@ The window itself speaks English, Chinese (simplified, traditional), Japanese, K
 
 Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, next to an animated test scene that kept its 60 frames per second:
 
-| | |
+| | Result |
 |---|---|
 | **Text recognition** | 179 of 181 lines right to the letter: English, German, Russian, Japanese and Korean, in boxes, on glass and straight on a moving picture |
 | **Dialogue** | first words about a second after the line has finished appearing, complete after 1.7 seconds (median); 33 of 40 lines within two seconds, all within three |
 | **Voices** | subtitle complete 1.2 to 2.3 seconds after the sentence, also with music |
 | **Whole screen** | read after 2.7 seconds; usual menu words appear at once, a page with 27 texts, half of them sentences, is complete after 13 |
-| **Memory** | 2.5 GB, with voices 3.4 GB; none on the graphics card |
+| **Memory** | 2 GB, with voices 2.5 GB, as the Task Manager shows it; none on the graphics card |
 | **Endurance** | one hour of dialogue and voices without a fault, memory use did not grow |
 | **Translation** | COMET-22 score 85.4 of 100 for 360 lines of game dialogue from English into Chinese, Japanese, Russian, German, Spanish and Polish, against the human translations |
 
@@ -71,10 +71,10 @@ LocalTongue reads the screen and the sound like a recording program does. It doe
 ## How it works
 
 ```
-screen ─► letters changed? ─► text recognition ─► who speaks, what is said ─┐
-          (PP-OCR, ONNX Runtime)                                             ├─► Hy-MT3 1.8B ─► overlay
-sound  ─► somebody speaking? ─► speech recognition ─────────────────────────┘   (llama.cpp)
-          (Silero VAD)          (Cohere Transcribe 2 Nano, llama.cpp)
+screen ─► letters changed? ─► text recognition ──┐
+          PP-OCR, ONNX Runtime                   ├─► translation ─► overlay
+sound ──► somebody speaking? ─► speech to text ──┘   Hy-MT3 1.8B
+          Silero VAD            Cohere Transcribe    llama.cpp
 ```
 
 - After the first reading the program knows the colour of the text and watches only pixels of that colour. So it notices that a line is finished even while the picture behind it moves.
