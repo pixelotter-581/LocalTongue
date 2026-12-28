@@ -22,12 +22,14 @@ process.parentPort.on('message', ({ data, ports }) => {
     return;
   }
   if (data.type === 'start') {
-    ocr = new Ocr(ort, path.join(data.models, 'ocr'), { threads: data.threads });
-    segmenter = new Segmenter();
-    vad = Vad.create(ort, path.join(data.models, 'vad', 'silero_vad.onnx'));
+    port?.close();
     port = ports[0];
     port.on('message', (m) => { onMessage(m.data).catch(report); });
     port.start();
+    if (ocr) return; // only the other end is new
+    ocr = new Ocr(ort, path.join(data.models, 'ocr'), { threads: data.threads });
+    segmenter = new Segmenter();
+    vad = Vad.create(ort, path.join(data.models, 'vad', 'silero_vad.onnx'));
     // Load the readers before the first line appears.
     Promise.all([ocr.detector(), ocr.recogniser('main')]).then(() => process.parentPort.postMessage({ type: 'ready' }), report);
   }

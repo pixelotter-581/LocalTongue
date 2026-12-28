@@ -95,7 +95,7 @@ npm start
 npm test
 ```
 
-`npm run pack` 生成程序文件夹和压缩包；发布页上的压缩包就是[由 GitHub](.github/workflows/release.yml) 这样生成的。`test/game` 是一个测试用的模拟游戏，有逐字出现的对白、菜单和语音。没有打包工具，也没有框架，大约 3,500 行普通的 JavaScript。
+`npm run pack` 生成程序文件夹和压缩包；发布页上的压缩包就是[由 GitHub](.github/workflows/release.yml) 这样生成的。`test/game` 是一个测试用的模拟游戏，有逐字出现的对白、菜单和语音。没有打包工具，也没有框架，不到 4,000 行普通的 JavaScript。
 
 ## 许可
 

@@ -57,10 +57,17 @@ export class Settings extends EventEmitter {
     if (changed.length) { this.save(); this.emit('change', changed); }
   }
 
-  save() {
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    // Write beside the old file first: a power cut then never leaves half a file.
-    writeFileSync(`${this.file}.new`, JSON.stringify(this.values, null, 2));
-    renameSync(`${this.file}.new`, this.file);
+  /** A virus scanner may hold the file for a moment. Nothing that is running should stop because of that: try again a little later. */
+  save(tries = 4) {
+    clearTimeout(this.later);
+    try {
+      mkdirSync(path.dirname(this.file), { recursive: true });
+      // Write beside the old file first: a power cut then never leaves half a file.
+      writeFileSync(`${this.file}.new`, JSON.stringify(this.values, null, 2));
+      renameSync(`${this.file}.new`, this.file);
+    } catch (e) {
+      if (tries > 1) this.later = setTimeout(() => this.save(tries - 1), 500);
+      else this.emit('unsaved', e);
+    }
   }
 }

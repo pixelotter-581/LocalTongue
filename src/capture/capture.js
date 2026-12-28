@@ -23,8 +23,28 @@ const portReady = new Promise((resolve) => {
 let state = { watch: null, voices: false, displayId: null };
 let stream = null, reader = null, latest = null, fresh = false, audio = null, timer = null;
 
-window.lt.on('capture', (next) => { apply(next).catch(fail); });
+window.lt.on('capture', (next) => { attempts = 0; want(next); });
 const fail = (e) => window.lt.call('capture-failed', String(e?.message ?? e));
+
+let attempts = 0, again = null;
+/** Just after waking up, or while Windows asks for the password, there may be no picture to be had. So it is tried for a while. */
+async function want(next) {
+  clearTimeout(again);
+  try {
+    await apply(next);
+    if (attempts > 1) fail(''); // the message can go
+    attempts = 0;
+  } catch (e) {
+    stop();
+    if (++attempts > 1) fail(e);
+    if (attempts < 20) again = setTimeout(() => want(state), 3000);
+  }
+}
+
+function restart() {
+  applying = applying.catch(() => {}).then(stop);
+  want(state);
+}
 
 let applying = Promise.resolve();
 /** Bring the running streams in line with what is wanted. Calls are handled strictly in order. */
@@ -49,10 +69,10 @@ async function start(video, sound) {
     video: { frameRate: { max: video ? 15 : 1 }, width: { max: 7680 }, height: { max: 4320 } },
     audio: sound ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
   });
+  // Ended by Windows, not by us: the display or the sound output is gone, or its driver was renewed.
+  for (const track of [...(video ? stream.getVideoTracks() : []), ...stream.getAudioTracks()]) track.addEventListener('ended', () => setTimeout(restart, 1000));
   if (video) {
-    const track = stream.getVideoTracks()[0];
-    track.addEventListener('ended', () => { if (state.watch) { stop(); setTimeout(() => apply(state).catch(fail), 1000); } });
-    reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
+    reader = new MediaStreamTrackProcessor({ track: stream.getVideoTracks()[0], maxBufferSize: 1 }).readable.getReader();
     pump(reader);
   }
   if (sound && stream.getAudioTracks().length) await startAudio(new MediaStream(stream.getAudioTracks()));
@@ -69,7 +89,17 @@ async function pump(r) {
   }
 }
 
+/** The output that Windows uses at the moment. */
+async function usualOutput() {
+  const d = (await navigator.mediaDevices.enumerateDevices()).find((x) => x.kind === 'audiooutput' && x.deviceId === 'default');
+  return d ? `${d.label} ${d.groupId}` : '';
+}
+// Listening stays with the output it began with. When the player plugs in a headset, that one falls silent.
+let output = '';
+setInterval(async () => { if (audio && await usualOutput() !== output && audio) restart(); }, 2500);
+
 async function startAudio(media) {
+  output = await usualOutput();
   port.postMessage({ type: 'audio-reset' });
   const context = new AudioContext({ sampleRate: 16000 });
   await context.audioWorklet.addModule('frames.js');
@@ -145,4 +175,4 @@ function tick() {
   watcher.tick(image).catch(fail);
 }
 /** For looking in from outside while testing. */
-window.report = () => ({ port: Boolean(port), state, tracks: stream?.getTracks().map((x) => `${x.kind} ${x.readyState}`), latest: latest && [latest.displayWidth, latest.displayHeight], last: watcher.sent?.text, busy: watcher.busy, moved: Math.round(performance.now() - watcher.movedAt), waiting: waiting.size, timer: Boolean(timer) });
+window.report = () => ({ port: Boolean(port), state, tracks: stream?.getTracks().map((x) => `${x.kind} ${x.readyState}`), latest: latest && [latest.displayWidth, latest.displayHeight], output, attempts, last: watcher.sent?.text, busy: watcher.busy, moved: Math.round(performance.now() - watcher.movedAt), waiting: waiting.size, timer: Boolean(timer) });

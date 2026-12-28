@@ -33,7 +33,7 @@ $('target').onchange = (e) => save({ target: e.target.value });
 function renderState() {
   const needModel = !state.models.translation;
   const status = $('status');
-  const [text, kind] = needModel ? [t('status.setup'), ''] : state.engine === 'failed' ? [t('status.failed'), 'bad'] : state.hidden ? [t('status.hidden'), ''] : state.engine !== 'ready' || !state.ready ? [t('status.loading'), 'busy'] : [t('status.ready'), 'good'];
+  const [text, kind] = needModel ? [t('status.setup'), ''] : state.engine === 'failed' ? [t('status.failed'), 'bad'] : state.hidden ? [[t('status.hidden'), keyName(settings.hotkeys.hide)].filter(Boolean).join(' · '), ''] : state.engine !== 'ready' || !state.ready ? [t('status.loading'), 'busy'] : [t('status.ready'), 'good'];
   if (status.textContent !== text) status.textContent = text;
   status.className = kind;
 
@@ -59,10 +59,11 @@ function renderState() {
   $('frame').className = framed ? '' : 'main';
   $('frame').disabled = needModel;
   $('watch').hidden = !framed;
-  $('watch').textContent = t(state.watching ? 'text.stop' : 'text.start');
+  const watching = state.watching && !state.hidden;
+  $('watch').textContent = t(watching ? 'text.stop' : 'text.start');
   $('watch').disabled = needModel;
-  $('text-state').textContent = framed ? t(state.watching ? 'text.on' : 'text.off') : '';
-  $('text-state').className = `state${state.watching ? ' on' : ''}`;
+  $('text-state').textContent = framed ? t(watching ? 'text.on' : 'text.off') : '';
+  $('text-state').className = `state${watching ? ' on' : ''}`;
 
   const v = $('voices'), fetching = d?.id === 'voices';
   v.setAttribute('aria-checked', String(state.voices || fetching));
@@ -84,7 +85,7 @@ function renderState() {
 
 $('setup-go').onclick = () => (state.download ? window.lt.call('cancel-download') : window.lt.call('download', 'translation'));
 $('frame').onclick = () => act('pick');
-$('watch').onclick = () => act('watch', !state.watching);
+$('watch').onclick = () => act('watch', !state.watching || state.hidden);
 $('voices').onclick = () => (state.download?.id === 'voices' ? window.lt.call('cancel-download') : act('voices'));
 $('screen').onclick = () => act('pick-screen');
 $('error').lastElementChild.onclick = () => window.lt.call('dismiss-error');

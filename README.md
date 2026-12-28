@@ -95,7 +95,7 @@ npm start
 npm test
 ```
 
-`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 3,500 lines of plain JavaScript.
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: just under 4,000 lines of plain JavaScript.
 
 ## Licence
 

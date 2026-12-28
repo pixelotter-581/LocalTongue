@@ -31,8 +31,9 @@ export function createCaptureWindow() {
 export class Overlay {
   constructor({ recordable }) { Object.assign(this, { recordable, filled: false, hidden: false, count: 0 }); }
 
-  async #window() {
-    if (this.window && !this.window.isDestroyed()) return this.window;
+  /** Resolves when the page is there, for everybody in the order they asked. */
+  #window() {
+    if (this.window && !this.window.isDestroyed()) return this.loading;
     const w = new BrowserWindow({
       show: false, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true,
       hasShadow: false, fullscreenable: false, thickFrame: false, alwaysOnTop: true, title: 'LocalTongue translation',
@@ -42,10 +43,14 @@ export class Overlay {
     w.setAlwaysOnTop(true, 'screen-saver');
     // Left out of captures, so the program reads the original and not its own translation.
     w.setContentProtection(!this.recordable);
+    w.webContents.on('render-process-gone', () => { if (this.window === w) this.destroy(); }); // the next text gets a new one
     this.window = w;
-    await w.loadFile(page('overlay', 'overlay.html'));
-    return w;
+    this.loading = w.loadFile(page('overlay', 'overlay.html')).then(() => w);
+    return this.loading;
   }
+
+  /** Create the window ahead of time, so that the first text does not have to wait for it. */
+  prepare() { return this.#window(); }
 
   /** @param {{x,y,width,height}} bounds in the desktop's own units */
   async place(bounds) {

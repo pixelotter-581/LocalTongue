@@ -8,6 +8,7 @@ import { readScreen, similarity } from '../shared/layout.js';
 import { normalSpeed } from './speed.js';
 import { inventedSpeech, speakingTime } from '../shared/segmenter.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
+import { Transcript } from '../shared/transcript.js';
 import { LlamaServer } from './llama.js';
 import { MODELS, ModelStore } from './models.js';
 import { Settings } from './settings.js';
@@ -23,6 +24,7 @@ app.setAppUserModelId('LocalTongue');
 if (!app.requestSingleInstanceLock()) app.exit(0);
 
 const settings = new Settings(path.join(HOME, 'settings.json'));
+settings.on('unsaved', (e) => problem('settings', e.message));
 // Two ways to the download pages: through the proxy set in Windows, if there is one, and past it.
 let direct;
 const store = new ModelStore(process.env.LOCALTONGUE_MODELS ?? path.join(HOME, 'models'), [
@@ -200,7 +202,7 @@ async function frameText() {
 
 function setWatching(on) {
   if (on && !settings.get('region')) { frameText(); return; }
-  if (!on) clearDialogue();
+  if (on) { wake(); dialogueOverlay.prepare(); } else clearDialogue();
   update({ watching: on });
   protectWindow();
   applyCapture();
@@ -258,6 +260,7 @@ let hearing = Promise.resolve(), pending = 0, voiceId = 0;
 
 async function setVoices(on) {
   if (on && !state.models.voices) { update({ voices: false }); await startDownload('voices'); if (!state.models.voices) return; }
+  if (on) wake();
   settings.set({ voices: on });
   update({ voices: on, speaking: false });
   applyCapture();
@@ -279,7 +282,7 @@ function onSpeech({ wav, ms, prob }) {
     const e = await speechEngine();
     const source = settings.get('source');
     const language = source !== 'auto' && LANGUAGES[source]?.voice ? source.slice(0, 2) : '';
-    const text = await e.transcribe(wav, { language });
+    const text = await e.transcribe(wav, { language, signal: AbortSignal.timeout(60_000) });
     timing('heard', { text, ms: Math.round(performance.now() - heardAt), length: Math.round(ms), prob });
     if (inventedSpeech(text, ms) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
     const id = ++voiceId;
@@ -315,6 +318,7 @@ function closeScreen(changes = {}) {
 async function readWholeScreen() {
   if (reading || state.screen) { closeScreen(); return; }
   if (!state.models.translation) return;
+  wake();
   const stop = new AbortController();
   reading = stop;
   update({ screen: true });
@@ -368,7 +372,19 @@ const askWorker = (message) => new Promise((resolve, reject) => {
   worker.postMessage({ ...message, id });
 });
 
-const failures = []; // when the worker stopped by itself
+/** More than three times within a minute: it will not get better by itself. */
+const tooOften = (times) => { const now = Date.now(); times.push(now); while (now - times[0] > 60_000) times.shift(); return times.length > 3; };
+
+const failures = { worker: [], capture: [], window: [] };
+/** The process behind a window can end, for example when the graphics driver is renewed. Then the page is loaded again. */
+function revive(window, name) {
+  window.webContents.on('render-process-gone', (_e, { reason }) => {
+    if (quitting) return;
+    problem(name, `stopped: ${reason}`);
+    if (!tooOften(failures[name])) setTimeout(() => { if (!window.isDestroyed()) window.webContents.reload(); }, 400);
+  });
+}
+
 function startWorker() {
   worker = utilityProcess.fork(path.join(ROOT, 'src', 'worker', 'worker.js'), [], { serviceName: 'LocalTongue reader', stdio: 'inherit' });
   worker.once('spawn', () => normalSpeed(worker.pid).then((ok) => timing('speed', { ok })));
@@ -384,10 +400,8 @@ function startWorker() {
     problem('worker', `stopped with code ${code}`);
     for (const a of asked.values()) a.reject(new Error(say('error.reader')));
     asked.clear();
-    failures.push(Date.now());
-    while (Date.now() - failures[0] > 60_000) failures.shift();
-    if (failures.length > 3) { update({ ready: false, error: say('error.reader') }); return; }
-    setTimeout(() => { startWorker(); connect(); applyCapture(); }, 400 * failures.length);
+    if (tooOften(failures.worker)) { update({ ready: false, error: say('error.reader') }); return; }
+    setTimeout(() => { startWorker(); connect(); applyCapture(); }, 400 * failures.worker.length);
   });
 }
 
@@ -424,17 +438,10 @@ async function startDownload(id) {
 
 // ---------------------------------------------------------------- transcript, hotkeys, settings
 
-const transcript = [];
-function addToTranscript(entry, corrects = false) {
-  const last = transcript.at(-1);
-  // Some games pause in the middle of a line. The longer version takes the place of the first half.
-  const grown = last?.speaker === entry.speaker && entry.original.length > last.original.length && entry.original.startsWith(last.original);
-  const instead = last?.kind === entry.kind && (grown || (corrects && similarity(last.original, entry.original) > 0.6));
-  const e = { id: instead ? last.id : (last?.id ?? 0) + 1, time: Date.now(), ...entry };
-  if (instead) transcript.pop();
-  transcript.push(e);
-  if (transcript.length > 1000) transcript.shift();
-  if (ui && !ui.isDestroyed()) ui.webContents.send('lt:line', e);
+const transcript = new Transcript();
+function addToTranscript(entry, corrects) {
+  const added = transcript.add(entry, corrects);
+  if (ui && !ui.isDestroyed()) ui.webContents.send('lt:line', added);
 }
 
 /** Hidden also means paused: nothing is read or listened to until the translations are wanted again. */
@@ -444,11 +451,13 @@ function setHidden(hidden) {
   applyCapture();
   for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.setHidden(hidden);
 }
+/** Whoever asks for a translation wants to see it: that ends a pause. */
+function wake() { if (state.hidden) setHidden(false); }
 
 const ACTIONS = {
   frame: () => frameText(),
   screen: () => readWholeScreen(),
-  voices: () => setVoices(!state.voices),
+  voices: () => setVoices(state.hidden || !state.voices),
   hide: () => setHidden(!state.hidden),
 };
 let taken = [];
@@ -464,7 +473,7 @@ function registerHotkeys() {
 
 settings.on('change', (changed) => {
   if (changed.includes('hotkeys')) registerHotkeys();
-  if (changed.includes('target')) { translator.setTarget(target()); loadNames(); clearDialogue(); }
+  if (changed.includes('target')) { translator.setTarget(target()); loadNames(); clearDialogue(); if (state.screen) closeScreen(); }
   if (changed.includes('source')) { update({ source: '' }); applyCapture(); }
   if (changed.includes('threads')) { mainEngine?.stop(); mainEngine = null; voiceEngine?.stop(); voiceEngine = null; warmUp(); }
   if (changed.includes('visibleInRecordings')) for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) { o.recordable = settings.get('visibleInRecordings'); o.destroy(); }
@@ -476,7 +485,7 @@ const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage
 // ---------------------------------------------------------------- calls from the windows
 
 const CALLS = {
-  init: () => ({ state, settings: publicSettings(), transcript: transcript.slice(-200), models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, licence: m.licence, page: m.page, size: m.files.reduce((n, f) => n + f.size, 0) }])) }),
+  init: () => ({ state, settings: publicSettings(), transcript: transcript.latest(200), models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, licence: m.licence, page: m.page, size: m.files.reduce((n, f) => n + f.size, 0) }])) }),
   settings: (values) => { settings.set(values); return publicSettings(); },
   action: (name, value) => {
     if (name === 'watch') return setWatching(value ?? !state.watching);
@@ -496,7 +505,7 @@ const CALLS = {
   },
   'set-terms': (terms) => { translator.terms = terms.filter((x) => Array.isArray(x) && x[0] && x[1]).slice(0, 200).map(([a, b]) => [String(a).slice(0, 60), String(b).slice(0, 60)]); translator.forget(); saveGame(); },
   copy: (text) => clipboard.writeText(String(text)),
-  'clear-transcript': () => { transcript.length = 0; },
+  'clear-transcript': () => transcript.clear(),
   'dismiss-error': () => update({ error: '' }),
   'open-folder': () => shell.openPath(HOME),
   retry: () => { mainEngine?.stop(); mainEngine = null; update({ error: '' }); warmUp(); },
@@ -504,7 +513,8 @@ const CALLS = {
   picked: (area) => { picking?.resolve(area && [area.x, area.y, area.w, area.h].every((n) => n >= 0 && n <= 1) ? area : null); },
   text: (event) => onText(event),
   'overlay-empty'(count) { for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.emptied(this.sender, count); },
-  'capture-failed': (message) => update({ error: say('error.capture', { message }) }),
+  /** Without a message: it works again. */
+  'capture-failed': (message) => update({ error: message ? say('error.capture', { message }) : '' }),
 };
 for (const [name, fn] of Object.entries(CALLS)) {
   ipcMain.handle(`lt:${name}`, (event, ...args) => {
@@ -546,7 +556,10 @@ app.whenReady().then(async () => {
 
   capture = createCaptureWindow();
   startWorker();
-  capture.webContents.once('did-finish-load', () => { connect(); if (settings.get('voices') && state.models.voices) setVoices(true); });
+  capture.webContents.on('did-finish-load', () => { connect(); applyCapture(); });
+  capture.webContents.once('did-finish-load', () => { if (settings.get('voices') && state.models.voices) setVoices(true); });
+  revive(capture, 'capture');
+  revive(ui, 'window');
   registerHotkeys();
   update({});
   warmUp();
