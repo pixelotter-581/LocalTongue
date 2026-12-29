@@ -46,22 +46,41 @@ export class Fixtures {
 
   static #other(a, b) { return !a.startsWith(b) && !b.startsWith(a) && similarity(a, b) < 0.6; }
 
+  /** Do they begin at the same place, or stand around the same middle, as the rows of a dialogue do? */
+  static #inPlace(a, b) {
+    return Math.abs(a.y - b.y) < 0.4 * Math.max(a.h, b.h) && (Math.abs(a.x - b.x) < 0.5 * b.h || Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < 0.5 * b.h);
+  }
+
+  /** Where other texts come and go, the dialogue stands. What was seen there several times is no button, but a question above changing answers. */
+  #passing(o) {
+    const others = this.all.filter((p) => p !== o && Fixtures.#inPlace(o, p) && !p.text.includes(o.text) && !o.text.includes(p.text) && similarity(p.text, o.text) < 0.6);
+    const fleeting = others.filter((p) => p.beside.length < 3).length;
+    return fleeting > 1 && fleeting > others.length - fleeting;
+  }
+
   /** @param {Set<string>} speakers  their names stay as well  @returns {object[]} the rows without what stands there all the time */
   without(lines, speakers) {
     for (const l of lines) {
-      const rest = lines.filter((o) => o !== l && Math.abs(o.y - l.y) > 0.5 * l.h).map((o) => o.text).join(' ');
+      // Single signs do not count: an arrow that is read as "D" and moves from answer to answer makes no new text.
+      const rest = lines.filter((o) => o !== l && [...o.text].length > 1 && Math.abs(o.y - l.y) > 0.5 * l.h).map((o) => o.text).join(' ');
       if (rest.length < 4) continue;
       const known = this.all.find((o) => o.text === l.text && Math.abs(o.x - l.x) < 0.4 * l.h && Math.abs(o.y - l.y) < 0.4 * l.h);
       // Rows that appear one after the other while a line is typed out are one and the same line.
       if (!known) this.all.push({ text: l.text, x: l.x, y: l.y, w: l.w, h: l.h, beside: [rest] });
-      else if (known.beside.length < 3) { if (known.beside.every((t) => Fixtures.#other(t, rest))) known.beside.push(rest); else known.beside[known.beside.length - 1] = rest; }
+      else if (known.beside.length < 3) {
+        const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest));
+        if (same < 0) known.beside.push(rest); else if (!known.beside[same].startsWith(rest)) known.beside[same] = rest;
+      }
       if (known) { this.all.splice(this.all.indexOf(known), 1); this.all.push(known); }
     }
     this.all = this.all.slice(-40);
     // Buttons beside each other are found singly at one time and in one piece at another, so go by the place.
-    const settled = this.all.filter((o) => o.beside.length > 2 && !speakers.has(o.text));
+    const settled = this.all.filter((o) => o.beside.length > 2 && !speakers.has(o.text) && !this.#passing(o));
     const share = (l) => settled.reduce((n, o) => n + (Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.6 * Math.min(o.h, l.h) ? Math.max(0, Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x)) : 0), 0) / l.w;
-    return lines.filter((l) => speakers.has(l.text) || share(l) < 0.6);
+    const kept = lines.filter((l) => speakers.has(l.text) || share(l) < 0.6), middle = (l) => l.y + l.h / 2;
+    // A single sign close in front of a row is the pointer of a choice, not a button.
+    const points = (l) => [...l.text].length === 1 && kept.some((o) => o.x > l.x && o.x - l.x - l.w < 1.2 * o.h && Math.abs(middle(o) - middle(l)) < 0.4 * o.h);
+    return lines.filter((l) => kept.includes(l) || points(l));
   }
 }
 

@@ -77,3 +77,30 @@ test('what stays while the lines change is not part of them, a line that is bein
   // Somebody else speaks for the first time, in the place where the first name has stood all along.
   assert.deepEqual(f.without([row('Eileen', 245, 0, 80), row('Have you done your homework?', 265, 44, 300)], names).map((l) => l.text), ['Eileen', 'Have you done your homework?']);
 });
+
+test('a question above a selection that moves to and fro is no button', () => {
+  const f = new Fixtures(), none = new Set(), D = (y) => row('D', 59, y, 23, 23), asked = row('Do you want to save?', 54, 96, 322), yes = row('Yes', 94, 140, 57), no = row('No', 95, 186, 53);
+  for (let n = 0; n < 6; n++) for (const y of [143, 189]) {
+    const left = f.without([asked, yes, no, D(y)].sort((a, b) => a.y - b.y), none).map((l) => l.text);
+    assert.ok(left.includes('Do you want to save?') && left.includes('D'), `${n}: ${left}`);
+  }
+  // The next lines stand in the same place.
+  assert.deepEqual(f.without([row('Captain', 53, 41, 194), row('Where shall we go?', 53, 95, 300), row('To the old harbour.', 53, 140, 280)], none).map((l) => l.text), ['Captain', 'Where shall we go?', 'To the old harbour.']);
+});
+
+test('where other lines come and go, nothing is taken for a button', () => {
+  const f = new Fixtures(), none = new Set(), read = (...texts) => f.without(texts.map((t, i) => row(t, 54, 50 + i * 45, t.length * 16)), none).map((l) => l.text);
+  read('So you have come after all.', 'I had given up hope.');
+  read('Well then, let us see', 'what I can offer you today.');
+  for (const goods of [['Rope', 'Lantern', 'Bread'], ['Iron sword', 'Leather armour', 'Round shield'], ['Healing herbs', 'Antidote', 'Book of spells'], ['Old map', 'Compass', 'Spyglass']]) assert.deepEqual(read('What would you like to buy?', ...goods), ['What would you like to buy?', ...goods]);
+  assert.deepEqual(read('Thank you, come again!', 'And take care on the road.'), ['Thank you, come again!', 'And take care on the road.']);
+});
+
+test('buttons are noticed as well below lines that are typed out behind a name', () => {
+  const f = new Fixtures(), names = new Set(['Sylvie']), name = row('Sylvie', 238, 0, 100), menu = row('Save Load Auto', 445, 160, 320, 18), place = (t) => row(t, 20, 0, t.length * 14, 24);
+  const type = (text, where = 'Old harbour') => { let left; for (let n = 0; n <= text.length; n += 4) left = f.without([name, ...(n ? [row(text.slice(0, n), 265, 44, n * 14)] : []), menu, place(where)], names).map((l) => l.text); return left; };
+  type('I have not seen him for days, have you?'); type('Then we must go and look for him now.'); type('Perhaps he is still in the library.');
+  assert.deepEqual(type('Come on, before it gets dark again!!'), ['Sylvie', 'Come on, before it gets dark again!!']);
+  // The sign with the name of the place changes. Nothing but signs has ever stood there.
+  assert.deepEqual(type('Here we are, and nobody is there, or?', 'Library'), ['Sylvie', 'Here we are, and nobody is there, or']);
+});
