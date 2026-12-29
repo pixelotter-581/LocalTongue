@@ -1,7 +1,7 @@
 {
   "name": "localtongue",
   "productName": "LocalTongue",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Free, offline game translator for Windows: on-screen text and character voices, translated by small local AI models. No account, no key, no graphics card.",
   "license": "GPL-3.0-or-later",
   "type": "module",
