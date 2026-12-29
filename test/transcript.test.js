@@ -26,11 +26,26 @@ test('the rest of a line that paused halfway takes its place', () => {
   assert.equal(t.add(line('I never said that he was dead. Never.', { speaker: 'Mira' })).id, 2);
 });
 
+test('a line that comes back after a look at a menu is listed once', () => {
+  const t = new Transcript();
+  t.add(line('Wait here.', { speaker: 'Ash' }));
+  assert.equal(t.add(line('Wait here.', { speaker: 'Ash' })).id, 1);
+  assert.equal(t.add(line('Wait here.', { speaker: 'Mira' })).id, 2);
+  assert.equal(t.add(line('Wait here.', { speaker: 'Ash' })).id, 3);
+  assert.equal(t.latest(9).length, 3);
+});
+
 test('a better reading replaces the line before, a different line does not', () => {
   const t = new Transcript();
   t.add(line('The brldge is out.'));
   assert.equal(t.add(line('The bridge is out.'), true).id, 1);
   assert.equal(t.add(line('We take the ford.'), true).id, 2);
+});
+
+test('spoken words are always a line of their own', () => {
+  const t = new Transcript();
+  const said = ['Go', 'Go', 'Go on!'].map((x) => t.add(line(x, { kind: 'voice' })).id);
+  assert.deepEqual(said, [1, 2, 3]);
 });
 
 test('what is spoken never replaces what is written', () => {

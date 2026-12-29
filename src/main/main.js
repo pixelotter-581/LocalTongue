@@ -7,6 +7,7 @@ import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languag
 import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
+import { Front } from './front.js';
 import { normalSpeed } from './speed.js';
 import { inventedSpeech, soundsOnly, speakingTime, Tongue } from '../shared/segmenter.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
@@ -129,6 +130,13 @@ async function onText(event) {
     me.done = true;
     timing('translated', { text: out.text, ms: Math.round(out.ms), cached: out.cached });
     if (out.same) { dialogueOverlay.send('dialogue', null); return; }
+  if (!await fromTheGame(event)) {
+    timing('elsewhere', { text: event.text });
+    if (current === me) dialogueOverlay.send('dialogue', null);
+    // Should that be a mistake, it is put right as soon as the game is in front.
+    do await new Promise((resolve) => setTimeout(resolve, 1500)); while (current === me && !await fromTheGame(event));
+  }
+  if (current !== me) return;
     show(out.text, out.name);
     addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
     translator.learnMentioned();
@@ -194,7 +202,7 @@ async function frameText() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), before = current;
   clearDialogue();
   if (state.screen) closeScreen();
-  const windows = await windowTitles();
+  const windows = await openWindows() ?? [];
   const w = pick(display);
   const area = await new Promise((resolve) => {
     globalShortcut.register('Escape', () => resolve(null));
@@ -205,17 +213,14 @@ async function frameText() {
   picking = null;
   if (!w.isDestroyed()) w.destroy();
   if (!area) { if (!current && state.watching) showAgain(before); return; } // as it was
-  settings.set({ region: { displayId: display.id, ...area, game: windows[0] ?? '' } });
+  front = new Front(windows[0]);
+  front.where(windows);
+  framed = { windows, at: performance.now() };
+  settings.set({ region: { displayId: display.id, ...area, game: front.name } });
   usualSize = steadied();
   usualName = steadied();
-  openGame(windows[0] ?? '');
+  openGame(front.name);
   setWatching(true);
-  // A notification may have been in front of the game. It will be gone soon, the game will not.
-  setTimeout(async () => {
-    const now = await windowTitles();
-    const game = windows.find((name) => now.includes(name));
-    if (state.game && state.game === windows[0] && game && game !== state.game) renameGame(game);
-  }, 12_000);
 }
 
 function setWatching(on) {
@@ -233,10 +238,53 @@ function protectWindow() {
 
 // ---------------------------------------------------------------- games: names and terms
 
-/** Titles of the open windows, the one in front first. Used only to keep each game's names apart. */
-async function windowTitles() {
-  const all = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).catch(() => []);
-  return all.map((s) => s.name.replace(/\s+/g, ' ').trim().slice(0, 80)).filter((name) => name && !/^LocalTongue|^Program Manager$|^New notification$|^新通知$|^新しい通知$/.test(name));
+// Our own windows, the desktop, notifications, and the see-through windows that programs like NVIDIA's keep in front of everything.
+const NO_GAME = /^LocalTongue|^Program Manager$|^New notification$|^新通知$|^新しい通知$|\boverlay\b/i;
+
+/** The open windows with their titles, the one in front first; null if Windows does not say. Used only to keep the games apart, and from other programs. */
+async function openWindows() {
+  const began = performance.now();
+  const all = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).catch(() => null);
+  timing('windows', { n: all?.length, ms: Math.round(performance.now() - began) });
+  return all && all.map((s) => ({ id: s.id, name: s.name.replace(/\s+/g, ' ').trim().slice(0, 80) })).filter(({ name }) => name && !NO_GAME.test(name));
+}
+
+let front = new Front(), framed = null, lookedAt = 0;
+
+/** The same, but if the game is missing, Windows is asked again: windows that do not answer within 50 ms are left out, and so may a game be while it loads. */
+async function windowsAndGame() {
+  for (let tries = 1; ; tries++) {
+    const windows = await openWindows();
+    if (tries === 3 || !windows || !front.name || windows.some((w) => w.id === front.id || w.name === front.name)) return windows;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
+
+/** Or does another window lie over it? The list of windows is asked for only if the text looks different from the game's. */
+async function fromTheGame(text) {
+  if (front.usual(text)) {
+    // Now and then all the same, to know which windows are behind the game.
+    if (performance.now() - lookedAt > 30_000) lookAround();
+    return true;
+  }
+  lookedAt = performance.now();
+  const where = front.where(await windowsAndGame());
+  if (where === 'game') front.learn(text);
+  // With a second display, the browser is probably there and covers nothing.
+  return where !== 'elsewhere' || screen.getAllDisplays().length > 1;
+}
+
+async function lookAround() {
+  lookedAt = performance.now();
+  const windows = await windowsAndGame();
+  if (!windows) return;
+  // A notification may have been in front of the game when the frame was drawn. By now it is gone, the game is not.
+  if (framed && lookedAt - framed.at > 12_000) {
+    const game = framed.windows.find((w) => windows.some((o) => o.id === w.id));
+    framed = null;
+    if (state.game && state.game === front.name && game && game.id !== front.id) { front.is(game); renameGame(game.name); }
+  }
+  front.where(windows);
 }
 
 function openGame(name) {
@@ -610,7 +658,8 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(contents === capture?.webContents && ['media', 'display-capture'].includes(permission)));
 
   translator.setTarget(target());
-  openGame(settings.get('region')?.game ?? ''); // the frame of the last time is still there, and so are the names
+  front = new Front({ name: settings.get('region')?.game });
+  openGame(front.name); // the frame of the last time is still there, and so are the names
   for (const id of Object.keys(MODELS)) state.models[id] = (await store.missing(id)).length === 0;
 
   ui = createMainWindow(path.join(ROOT, 'assets', 'icon.ico'));
