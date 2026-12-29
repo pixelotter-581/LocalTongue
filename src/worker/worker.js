@@ -5,10 +5,11 @@ import * as ort from 'onnxruntime-node';
 import { Ocr } from './ocr.js';
 import { BoxReader } from './reader.js';
 import { Vad } from './vad.js';
-import { Leveller, Segmenter, toWav } from '../shared/segmenter.js';
+import { Centre } from '../shared/centre.js';
+import { FRAME, Leveller, Segmenter, toWav } from '../shared/segmenter.js';
 
-let ocr, vad, segmenter, port;
-const leveller = new Leveller();
+let ocr, ears, segmenter, port;
+const centre = new Centre();
 let queue = Promise.resolve();
 let speaking = false;
 let reader = null, place = ''; // for the framed area, with what it has learned there
@@ -29,7 +30,7 @@ process.parentPort.on('message', ({ data, ports }) => {
     if (ocr) return; // only the other end is new
     ocr = new Ocr(ort, path.join(data.models, 'ocr'), { threads: data.threads });
     segmenter = new Segmenter();
-    vad = Vad.create(ort, path.join(data.models, 'vad', 'silero_vad.onnx'));
+    ears = Vad.create(ort, path.join(data.models, 'vad', 'silero_vad.onnx')).then((vad) => [vad, vad.twin()].map((v) => ({ vad: v, leveller: new Leveller() })));
     // Load the readers before the first line appears.
     Promise.all([ocr.detector(), ocr.recogniser('main')]).then(() => process.parentPort.postMessage({ type: 'ready' }), report);
   }
@@ -45,14 +46,16 @@ async function onMessage(m) {
     } catch (e) { port.postMessage({ type: 'read', id: m.id, found: null }); report(e); }
   } else if (m.type === 'audio') {
     // One frame after the other: the detector remembers what it has just heard.
-    queue = queue.then(() => hear(new Float32Array(m.pcm))).catch(report);
+    queue = queue.then(() => hear(new Float32Array(m.pcm, 0, FRAME), new Float32Array(m.pcm, FRAME * 4, FRAME))).catch(report);
   } else if (m.type === 'audio-reset') {
-    queue = queue.then(async () => { (await vad).reset(); segmenter.reset(); speaking = false; });
+    queue = queue.then(async () => { for (const e of await ears) e.vad.reset(); centre.reset(); segmenter.reset(); speaking = false; });
   }
 }
 
-async function hear(frame) {
-  const p = await (await vad).probability(leveller.raise(frame));
+/** Somebody speaks if it can be heard in the whole sound or in the middle of it. What is said is read from the whole sound. */
+async function hear(frame, side) {
+  const [whole, inside] = await ears, middle = centre.push(frame, side);
+  const p = Math.max(await whole.vad.probability(whole.leveller.raise(frame)), middle ? await inside.vad.probability(inside.leveller.raise(middle)) : 0);
   const line = segmenter.push(frame, p);
   if (segmenter.talking !== speaking) {
     speaking = segmenter.talking;

@@ -15,6 +15,9 @@ export class Vad {
     return new Vad(ort, await ort.InferenceSession.create(file, { intraOpNumThreads: 1, interOpNumThreads: 1, logSeverityLevel: 3 }));
   }
 
+  /** A second listener with a memory of its own. */
+  twin() { return new Vad(this.ort, this.session); }
+
   reset() {
     this.state = new this.ort.Tensor('float32', new Float32Array(2 * 128), [2, 1, 128]);
     this.context = new Float32Array(CONTEXT);
