@@ -12,6 +12,9 @@ const freePort = () => new Promise((resolve, reject) => {
   const s = createServer().once('error', reject).listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
 });
 
+/** What was under way when the engine was stopped on purpose ends with this. It is no fault, so nobody is told. */
+const onPurpose = () => Object.assign(new Error('stopped on purpose'), { final: true, quiet: true });
+
 export class LlamaServer extends EventEmitter {
   /**
    * @param {object} o
@@ -25,32 +28,38 @@ export class LlamaServer extends EventEmitter {
     Object.assign(this, { exe, args, log, pidFile });
     this.key = randomBytes(18).toString('hex');
     this.state = 'stopped';
+    this.stops = 0; // how often it was stopped on purpose
     this.crashes = [];
   }
 
   /** Start if necessary; resolves when the model is loaded. One failure is forgiven, a second one is reported. */
   start() {
-    this.starting ??= this.#start().catch((e) => { if (e.final) throw e; return this.#start(); }).finally(() => { this.starting = null; });
-    return this.starting;
+    if (this.starting) return this.starting;
+    const turn = this.stops;
+    const mine = this.#start(turn).catch((e) => { if (e.final) throw e; return this.#start(turn); }).finally(() => { if (this.starting === mine) this.starting = null; });
+    this.starting = mine;
+    return mine;
   }
 
-  async #start() {
+  async #start(turn) {
     if (this.state === 'ready') return;
     await this.#removeLeftover();
-    this.port = await freePort();
+    const port = await freePort();
+    if (this.stops !== turn) throw onPurpose();
+    this.port = port;
     this.#set('starting');
-    const args = [...this.args, '--host', '127.0.0.1', '--port', String(this.port), '--offline', '--no-ui'];
+    const args = [...this.args, '--host', '127.0.0.1', '--port', String(port), '--offline', '--no-ui'];
     // The key goes through the environment, so it does not show in the process list.
     const child = spawn(this.exe, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, LLAMA_API_KEY: this.key } });
     this.child = child;
-    const log = createWriteStream(this.log);
+    const log = createWriteStream(this.log).on('error', () => { /* it works without a log, too */ });
     let tail = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => { log.write(d); tail = (tail + d).slice(-1500); });
     let refused = null;
     // Not found, or not allowed to run: Windows and virus scanners sometimes refuse unknown programs.
     child.on('error', (e) => { refused = e; log.end(); });
+    child.on('close', () => log.end());
     child.on('exit', (code) => {
-      log.end();
       if (this.child !== child) return;
       const worked = this.state === 'ready';
       this.child = null;
@@ -64,13 +73,11 @@ export class LlamaServer extends EventEmitter {
     }
     const deadline = Date.now() + 180_000;
     while (Date.now() < deadline) {
-      if (this.stopped === child) throw Object.assign(new Error('stopped on purpose'), { final: true, quiet: true });
+      if (this.stops !== turn) throw onPurpose();
       if (refused) { this.child = null; this.#set('stopped'); throw Object.assign(new Error(`Windows did not start ${this.exe} (${refused.code ?? refused.message}). A virus scanner or Smart App Control may have blocked it.`), { final: true }); }
       if (this.child !== child) throw new Error(`The engine stopped while loading.\n${tail.trim().split('\n').slice(-4).join('\n')}`);
-      try {
-        const r = await fetch(`http://127.0.0.1:${this.port}/health`, { signal: AbortSignal.timeout(1500) });
-        if (r.ok) { this.#set('ready'); return; }
-      } catch { /* not listening yet */ }
+      const loaded = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) }).then((r) => r.ok, () => false);
+      if (loaded && this.child === child) { this.#set('ready'); return; }
       await new Promise((r) => setTimeout(r, 120));
     }
     this.stop();
@@ -80,9 +87,9 @@ export class LlamaServer extends EventEmitter {
   #set(state) { this.state = state; this.emit('state', state); }
 
   #crashed(code, tail) {
-    const now = Date.now();
+    const now = Date.now(), turn = this.stops;
     this.crashes = [...this.crashes.filter((t) => now - t < 120_000), now];
-    if (this.crashes.length <= 2) setTimeout(() => this.start().catch((e) => { if (!e.quiet) this.emit('failed', e.message); }), 500);
+    if (this.crashes.length <= 2) setTimeout(() => { if (this.stops === turn) this.start().catch((e) => { if (!e.quiet) this.emit('failed', e.message); }); }, 500);
     else this.emit('failed', `The engine stopped several times (code ${code}).\n${tail.trim().split('\n').slice(-3).join('\n')}`);
   }
 
@@ -100,7 +107,8 @@ export class LlamaServer extends EventEmitter {
   }
 
   stop() {
-    this.stopped = this.child;
+    this.stops++;
+    this.starting = null;
     this.child?.kill();
     this.child = null;
     this.#set('stopped');
@@ -113,29 +121,38 @@ export class LlamaServer extends EventEmitter {
     return r;
   }
 
+  /** Why a request broke off, in words that help. */
+  #reason(e, turn) {
+    if (this.stops !== turn) return onPurpose();
+    return /^(fetch failed|terminated)$/.test(e?.message) ? new Error('The engine stopped in the middle of its work.', { cause: e }) : e;
+  }
+
   /**
    * Stream an answer piece by piece. Aborting the signal also stops the calculation.
    * Each slot remembers its own conversation: 0 for dialogue, 1 for single texts.
    */
   async *stream(messages, { signal, slot = 0, ...options } = {}) {
     const body = JSON.stringify({ messages, stream: true, cache_prompt: true, id_slot: slot, ...options });
-    const r = await this.#post('/v1/chat/completions', body, { signal, headers: { 'content-type': 'application/json' } });
-    const decoder = new TextDecoder();
-    let rest = '';
-    for await (const chunk of r.body) {
-      rest += decoder.decode(chunk, { stream: true });
-      const lines = rest.split('\n');
-      rest = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith('data:')) continue;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') return;
-        const event = JSON.parse(data);
-        if (event.error) throw new Error(event.error.message ?? 'The engine reported an error.');
-        const piece = event.choices?.[0]?.delta?.content;
-        if (piece) yield piece;
+    const turn = this.stops;
+    try {
+      const r = await this.#post('/v1/chat/completions', body, { signal, headers: { 'content-type': 'application/json' } });
+      const decoder = new TextDecoder();
+      let rest = '';
+      for await (const chunk of r.body) {
+        rest += decoder.decode(chunk, { stream: true });
+        const lines = rest.split('\n');
+        rest = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith('data:')) continue;
+          const data = line.slice(5).trim();
+          if (data === '[DONE]') return;
+          const event = JSON.parse(data);
+          if (event.error) throw new Error(event.error.message ?? 'The engine reported an error.');
+          const piece = event.choices?.[0]?.delta?.content;
+          if (piece) yield piece;
+        }
       }
-    }
+    } catch (e) { throw this.#reason(e, turn); }
   }
 
   /** Write down what is said in a WAV recording. */
@@ -146,7 +163,10 @@ export class LlamaServer extends EventEmitter {
     form.append('temperature', '0');
     form.append('response_format', 'json');
     if (language) form.append('language', language);
-    const r = await this.#post('/v1/audio/transcriptions', form, { signal });
-    return ((await r.json()).text ?? '').trim();
+    const turn = this.stops;
+    try {
+      const r = await this.#post('/v1/audio/transcriptions', form, { signal });
+      return ((await r.json()).text ?? '').trim();
+    } catch (e) { throw this.#reason(e, turn); }
   }
 }

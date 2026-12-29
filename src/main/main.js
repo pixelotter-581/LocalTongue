@@ -50,6 +50,8 @@ const target = () => settings.get('target') || fromLocale(app.getPreferredSystem
 const say = (key, values) => t(uiLanguage(), key, values);
 /** Unexpected errors go to a small log file that the player can attach to a report. */
 const problem = (where, message) => { try { appendFileSync(path.join(HOME, 'problems.log'), `${new Date().toISOString()} ${where}: ${message}\n`); } catch { /* nothing else to do */ } };
+/** Shown in the window, unless we have ended it ourselves. */
+const failed = (e) => { if (!e.quiet) update({ error: String(e.message ?? e) }); };
 const timing = (name, data) => { if (process.env.LOCALTONGUE_TRACE) appendFileSync(process.env.LOCALTONGUE_TRACE, `${JSON.stringify({ at: Date.now(), name, ...data })}\n`); };
 
 // ---------------------------------------------------------------- engines
@@ -129,7 +131,7 @@ async function onText(event) {
     show(out.text, out.name);
     addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
     translator.learnMentioned();
-  } catch (e) { update({ error: String(e.message ?? e) }); }
+  } catch (e) { failed(e); }
 }
 
 /** Rows are measured a little differently each time. The middle of the last few keeps the type the same size from line to line. */
@@ -184,11 +186,12 @@ function recogniser() {
 let picking = null;
 async function frameText() {
   if (picking) return;
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  picking = {};
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), before = current;
   clearDialogue();
+  if (state.screen) closeScreen();
   const windows = await windowTitles();
   const w = pick(display);
-  picking = w;
   const area = await new Promise((resolve) => {
     globalShortcut.register('Escape', () => resolve(null));
     picking.resolve = resolve;
@@ -197,7 +200,7 @@ async function frameText() {
   globalShortcut.unregister('Escape');
   picking = null;
   if (!w.isDestroyed()) w.destroy();
-  if (!area) return;
+  if (!area) { if (!current && before?.done && state.watching) onText({ ...before.event, corrects: true }); return; } // as it was
   settings.set({ region: { displayId: display.id, ...area, game: windows[0] ?? '' } });
   usualSize = steadied();
   usualName = steadied();
@@ -286,7 +289,7 @@ async function setVoices(on) {
   applyCapture();
   if (on) {
     tongue = new Tongue();
-    speechEngine().catch((e) => { update({ error: String(e.message ?? e) }); });
+    speechEngine().catch(failed);
     note(say('voices.on'));
   } else { voiceOverlay.send('subtitle', null); voiceEngine?.stop(); }
 }
@@ -317,7 +320,7 @@ function onSpeech({ wav, ms, prob }) {
     timing('subtitle', { text: out.text, ms: Math.round(performance.now() - heardAt) });
     show(out.text, true);
     addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - heardAt });
-  }).catch((e) => { voiceOverlay.send('subtitle', null); update({ error: String(e.message ?? e) }); }).finally(() => { pending--; }); // no half sentence stays behind
+  }).catch((e) => { voiceOverlay.send('subtitle', null); failed(e); }).finally(() => { pending--; }); // no half sentence stays behind
 }
 
 async function drawSubtitle(data) {
@@ -332,11 +335,11 @@ const note = (text) => drawSubtitle({ text, note: true, final: true });
 // ---------------------------------------------------------------- whole screen, once
 
 let reading = null;
-function closeScreen(changes = {}) {
+function closeScreen() {
   reading?.abort();
   reading = null;
   screenOverlay.send('screen', null);
-  update({ screen: false, ...changes });
+  update({ screen: false });
   protectWindow();
 }
 
@@ -386,7 +389,7 @@ async function readWholeScreen() {
     if (stop.signal.aborted) return;
     timing('screen-done', { blocks: done.length });
   } catch (e) {
-    if (!stop.signal.aborted) closeScreen({ error: String(e.message ?? e) });
+    if (!stop.signal.aborted) { closeScreen(); failed(e); }
   } finally { if (reading === stop) reading = null; }
 }
 
@@ -490,13 +493,20 @@ const ACTIONS = {
   voices: withModel(() => setVoices(state.hidden || !state.voices)),
   hide: () => setHidden(!state.hidden),
 };
+// Windows repeats a key that is held down. Only the first press counts.
+const pressed = {};
+function press(action) {
+  const now = performance.now(), held = now - (pressed[action] ?? -1e4) < 600;
+  pressed[action] = now;
+  if (!held) ACTIONS[action]();
+}
 let taken = [];
 function registerHotkeys() {
   globalShortcut.unregisterAll();
   taken = [];
   for (const [action, key] of Object.entries(settings.get('hotkeys'))) {
     if (!key) continue;
-    try { if (!globalShortcut.register(key, ACTIONS[action])) taken.push(action); } catch { taken.push(action); }
+    try { if (!globalShortcut.register(key, () => press(action))) taken.push(action); } catch { taken.push(action); }
   }
   return taken;
 }
