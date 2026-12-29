@@ -75,6 +75,60 @@ test('keeps menu entries apart and paragraphs together', () => {
   assert.equal(para[0].lines, 3);
 });
 
+/** Rows below each other, all from the same place on the left; the width follows from the letters. */
+const column = (texts, { pitch = 24, letter = 10, x = 100, y = 100, centred = false } = {}) => texts.map((t, i) => { const w = letter * [...t].length; return { ...row(t, centred ? 600 - w / 2 : x, y + i * pitch, w, 26), size: 14 }; });
+const read = (texts, o) => readScreen(column(texts, o)).map((b) => b.text);
+
+test('a list whose entries begin with small letters or are equally long', () => {
+  const items = ['makeshift machete', 'makeshift glaive', 'makeshift knife', 'pointy stick', 'cudgel', 'sling', 'nail bat'];
+  assert.deepEqual(read(items), items);
+  assert.deepEqual(read(items, { centred: true }), items);
+  const rings = ['Adventurer Fire Ring', 'Adventurer Void Ring', 'Adventurer Silk Vest', 'Adventurer Long Bow'];
+  assert.deepEqual(read(rings), rings);
+  const keys = ['Moving', 'forward', 'backpedal', 'strafe left', 'jump / swim', 'off-hand hook / jet pack', 'Attacking', 'primary fire', 'Change key...'];
+  assert.deepEqual(read(keys), keys);
+});
+
+test('an entry of a list may have a second row', () => {
+  assert.deepEqual(read(['Speak to the captain at the harbour', 'about the ship', 'Find three herbs', 'Return to Mira', 'Bring the letter to the mill']), ['Speak to the captain at the harbour about the ship', 'Find three herbs', 'Return to Mira', 'Bring the letter to the mill']);
+});
+
+test('values and numbered entries stand alone', () => {
+  const values = ['Size: 160 x 160 fields', 'World: Greenland', 'Players: 4'];
+  assert.deepEqual(read(values), values);
+  const answers = ['1. What happened to the old bridge here?', '2. Where is the captain?', '3. Goodbye.'];
+  assert.deepEqual(read(answers), answers);
+  assert.deepEqual(read(['1. What happened to the bridge that', 'was here when I was young?', '2. Goodbye.']), ['1. What happened to the bridge that was here when I was young?', '2. Goodbye.']);
+  const cjk = ['1. 一条暗色九棘日鲈。与鲈鱼和', '蓝鳃太阳鱼是近亲。', '2. 我可以试试。'];
+  assert.deepEqual(read(cjk, { letter: 20 }), ['1. 一条暗色九棘日鲈。与鲈鱼和蓝鳃太阳鱼是近亲。', '2. 我可以试试。']);
+});
+
+test('answers to choose from stay apart, also when the first is the longest', () => {
+  const answers = ['I will bring the letter to your brother.', 'Not today.', 'Who are you?'];
+  assert.deepEqual(read(answers), answers);
+  assert.deepEqual(read(['I will bring it to your brother.', 'I have no time for your letters.']).length, 2);
+});
+
+test('title, description without a full stop, values', () => {
+  const card = ['Old map', 'Shows the way to the hidden valley in', 'the north, where the dwarves are said', 'to have buried their king', 'Weight: 1', 'Price: 20'];
+  assert.deepEqual(read(card), ['Old map', 'Shows the way to the hidden valley in the north, where the dwarves are said to have buried their king', 'Weight: 1', 'Price: 20']);
+  const title = column(['The hidden valley of the', 'Dwarves from the mountains dug here']);
+  assert.equal(readScreen(title).length, 1);
+  title[0].color = { fg: [255, 210, 80] }; title[1].color = { fg: [240, 240, 240] };
+  assert.equal(readScreen([{ ...title[0], text: 'The hidden valley now' }, title[1]]).length, 2);
+});
+
+test('running text without capitals or full stops is not a list', () => {
+  const drinks = ['7 vodka or 7 rums or 7 whiskey or 7 single', 'malt whiskey or 7 tequilas or 7 gins or 7', 'moonshines or 7 brandy or 7 ethanol or 7', 'denatured alcohol or 1 tallow'];
+  assert.deepEqual(read(drinks), [drinks.join(' ')]);
+  const korean = ['이 튼튼한 전투용 칼은 사용자의', '손가락 관절을 보호하는 강철', '가드를 갖추고 있습니다'];
+  assert.deepEqual(read(korean, { letter: 18 }), [korean.join(' ')]);
+  const japanese = ['野生のベリーが', '生えている茂みや果樹園を', '探そう']; // broken by hand, behind a particle
+  assert.deepEqual(read(japanese, { letter: 20 }), [japanese.join('')]);
+  const german = ['Eine Scheibe Toast mit', 'Erdnussbutter gibt mehr', 'Herzhaftigkeit und', 'Kalorien'];
+  assert.deepEqual(read(german), [german.join(' ')]);
+});
+
 test('skips numbers and symbols', () => {
   assert.equal(worthTranslating('120 / 450'), false);
   assert.equal(worthTranslating('LV'), true);

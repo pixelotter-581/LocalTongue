@@ -149,12 +149,64 @@ export function describe(lines, known) {
   return { ...found, colours: found.text ? colours : [], color: colours[0], nameColor: lines[0]?.color, conf: lines.reduce((s, l) => s + l.conf, 0) / Math.max(1, lines.length) };
 }
 
+/** The end of a sentence, "1." or "(2)" or a dash in front of an entry, "Weight: 3" */
+const SENTENCE = /[.!?…。！？♪~～]["'”’»」』)\]]*$/, MARK = /^(?:[-–—•·▪►▶>*○●]|\(?\d{1,2}[.):]|（\d{1,2}）)\s*(?=\S)/, LABEL = /^[\p{L}\p{N}][^.!?。！？:：]{0,28}(?::(?=\s|$)|：)/u, VALUE = /^[^.!?。！？:：]{1,28}(?::\s+|：\s*)[+\-−–×]?\d/u;
+const LOWER = /^\p{Ll}/u;
+/** Words that a sentence does not end with, and no name either. Not "in" or "on": "Log in" is an entry. */
+const BEFORE_MORE = new Set(('the a an of to and or with for from your der die das den dem des ein eine einen einem einer eines und oder mit von vom zum zur zu für auf im aus bei ' +
+  'le les la une du de et ou à au aux pour avec dans sur el los las una y con para por en del al il lo gli uno di da per che que qui os um uma dos das em com ' +
+  'и в на с от из для к по за не i w z na od dla że').split(' '));
+/** The sentence goes on in the next row: behind a comma, a small word, or a particle ("村の中央に", "마법을"). */
+const goesOn = (text) => /[,;，、を与與把从從를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u.test(text) || (text.includes(' ') && BEFORE_MORE.has(text.split(/[\s'’(]/).at(-1)));
+const middleX = (r) => r.x + r.w / 2;
+/** Room that the first word of this row needs, with the space in front of it. */
+const firstWord = (r) => (isCjk(r.text[0]) ? 2 : r.text.split(' ')[0].length + 1) * (r.w / Math.max(1, [...r.text].length));
+
+/**
+ * Running text or a list? One row does not tell, so all rows are looked at that stand below each other, up to the end of a
+ * sentence or a row like "Weight: 3". In running text a row ends where the next word no longer fits, the first one begins with a capital and the last
+ * one ends with a full stop. In a list rows end anywhere, and all begin alike.
+ * Returns for each row its part: { rows, width, list, text, lower }. Both list and text are false where it cannot be told;
+ * lower: the entries of the list begin with small letters.
+ */
+function parts(rows) {
+  const columns = [], found = new Map();
+  for (const r of rows) {
+    let best = null;
+    for (const c of columns) {
+      const last = c.rows.at(-1), first = c.rows[0], h = Math.min(last.h, r.h), gap = r.y - last.y - last.h;
+      if (gap < -0.5 * h || gap > 2.2 * h || Math.max(last.h, r.h) > 1.35 * h || best?.c.rows.at(-1).y > last.y) continue;
+      const left = c.left && Math.abs(r.x - first.x) < 0.7 * h, centred = c.centred && Math.abs(middleX(r) - middleX(first)) < 0.7 * h;
+      if (left || centred) best = { c, left, centred };
+    }
+    if (best) { best.c.rows.push(r); Object.assign(best.c, { left: best.left, centred: best.centred }); } else columns.push({ rows: [r], left: true, centred: true });
+  }
+  // One row that is much longer than all others, such as a heading, does not count.
+  const widest = (list) => { const w = list.map((r) => r.w).sort((p, q) => q - p); return w[w.length > 3 && w[0] > 1.9 * w[1] ? 1 : 0]; };
+  for (const { rows: column } of columns) {
+    for (let i = 0, j; i < column.length; i = j) {
+      for (j = i + 1; j < column.length && !SENTENCE.test(column[j - 1].text) && !LABEL.test(column[j].text) && !MARK.test(column[j].text); j++);
+      const own = column.slice(i, j), width = widest(own), room = own.length < 4 ? Math.max(width, widest(column)) : width;
+      const pairs = own.length - 1, last = own.at(-1).text, open = !SENTENCE.test(last) || /(?:\.\.\.|…)$/.test(last), all = (start) => own.every((r) => start.test(r.text));
+      // A break where the next word would have fitted counts once, one where there was plenty of room twice.
+      const early = own.slice(1).map((r, k) => { const free = goesOn(own[k].text) ? 0 : room - own[k].w, need = firstWord(r); return (free > 1.2 * need + 0.3 * r.h) + (free > 2 * need + r.h); });
+      const count = early.slice(1).reduce((n, x) => n + x, 0); // the first row may be a title
+      const flows = own.slice(0, -1).filter((r) => goesOn(r.text)).length > 0.2 * pairs, letters = Math.max(...own.map((r) => [...r.text].length * (isCjk(r.text[0]) ? 1.5 : 1)));
+      const alike = pairs > 1 && !(letters >= 30 && !early.some(Boolean)) && (all(/^\P{L}*\p{Ll}/u) || (!flows && all(/^\P{L}*\p{Lu}|^\d/u) && own.some((r) => /\p{Ll}/u.test(r.text))));
+      const list = open ? alike || (count > 1 && count >= 0.25 * (pairs - 1)) : count > 2 && count >= 0.75 * (pairs - 1);
+      const part = { rows: own, width, list, text: !list && pairs > 1 && (flows || letters >= (open ? 24 : 14)), lower: own.filter((r) => LOWER.test(r.text)).length > 0.5 * own.length };
+      for (const r of own) found.set(r, part);
+    }
+  }
+  return found;
+}
+
 /**
  * A whole screen: group rows into paragraphs, but keep menu entries apart.
  * @param {number} [height]  of the display; with it, lettering of a size that only logos have is left out
  */
 export function readScreen(lines, height = 0, width = 0) {
-  const rows = mergeRows(withoutSigns(lines, { screen: true }), 1.6, true);
+  const rows = mergeRows(withoutSigns(lines, { screen: true }), 1.6, true), part = parts(rows);
   const blocks = [];
   const middle = (r) => r.y + r.h / 2;
   // Something else stands at exactly the same height: probably a row of a table, such as item, description, number.
@@ -165,20 +217,28 @@ export function readScreen(lines, height = 0, width = 0) {
       const gap = r.y - (last.y + last.h);
       const h = Math.min(last.h, r.h);
       if (gap > 0.85 * h || gap < -0.5 * h || Math.max(last.h, r.h) > 1.45 * h) return false;
-      if (inTable.has(last) && inTable.has(r) && !/^\p{Ll}/u.test(r.text) && (ENDS.test(last.text) || !isCjk(r.text[0]))) return false;
+      if (inTable.has(last) && inTable.has(r) && !LOWER.test(r.text) && (ENDS.test(last.text) || !isCjk(r.text[0]))) return false;
+      const ended = SENTENCE.test(last.text), open = goesOn(last.text), runsOn = open || (!ended && LOWER.test(r.text));
       const left = Math.abs(last.x - r.x) < 1.2 * h;
-      const centred = Math.abs(last.x + last.w / 2 - (r.x + r.w / 2)) < 1.2 * h;
-      if (!left && !centred && !(c.rows.length === 1 && Math.abs(last.x - r.x) < 3.5 * h)) return false;
-      // Would the next word have fitted on the line above? Then the break was meant: a list, not a paragraph.
-      const right = Math.max(c.x + c.w, r.x + r.w);
-      const per = r.w / Math.max(1, [...r.text].length);
-      const word = isCjk(r.text[0]) ? 2 : (r.text.split(' ')[0].length + 1);
-      const fits = right - (last.x + last.w) > word * per * 1.6 + 0.4 * h;
-      const runsOn = !ENDS.test(last.text) && (/^\p{Ll}/u.test(r.text) || /[,;，、]$/.test(last.text));
-      if (runsOn) return !fits || last.text.length > 12;
+      const centred = Math.abs(middleX(last) - middleX(r)) < 1.2 * h;
+      const right = runsOn && Math.abs(last.x + last.w - r.x - r.w) < 0.5 * h;
+      if (!left && !centred && !right && !(c.rows.length === 1 && Math.abs(last.x - r.x) < 3.5 * h)) return false;
+      // "Weight: 3" below "Price: 20", "2. No." below "1. Yes."
+      if (VALUE.test(r.text) || LABEL.test(r.text) && (ended || LABEL.test(last.text) || (/^\p{Lu}/u.test(r.text) && !goesOn(last.text))) || MARK.test(r.text) && MARK.test(c.rows[0].text)) return false;
+      // A title in another colour or size than the text below it
+      if (!runsOn && c.rows.length === 1 && (colorDistance(last.color?.fg, r.color?.fg) > 60 || (last.size > 0 && r.size > 0 && Math.max(last.size, r.size) > 1.25 * Math.min(last.size, r.size)))) return false;
+      const p = part.get(last), q = part.get(r), wide = Math.max(p.width, q.width);
+      if (p === q && p.list) return !p.lower && LOWER.test(r.text) && last.w > 0.8 * p.width; // an entry with a second row
+      // Would the next word have fitted on the line above? Then the break was meant.
+      const fits = wide - last.w > 1.6 * firstWord(r) + 0.4 * h;
+      if (open && (!fits || isCjk(last.text.at(-1))) || runsOn && (!fits || last.text.length > 12)) return true;
+      if (fits) return false;
+      // A whole sentence in a row of its own may as well stand alone. That keeps answers apart from which the player has to choose.
+      if (ended) return c.rows.length > 1;
+      if (p === q && p.text && (last !== p.rows[0] || !/^\P{L}*\p{Lu}/u.test(r.text))) return true; // the first row may be a title
       // Short rows that each start afresh and end without punctuation are entries of a list.
-      const brief = isCjk(last.text[0]) ? [...last.text].length <= 8 : last.text.length < 24 && last.text.split(' ').length <= 3;
-      return !fits && !(brief && !ENDS.test(last.text));
+      const words = last.text.replace(/^\P{L}+/u, '');
+      return !(isCjk(words[0] ?? '') ? [...words].length <= 8 : words.length < 24 && words.split(' ').length <= 3);
     });
     if (b) { Object.assign(b, union(b, r)); b.rows.push(r); } else blocks.push({ x: r.x, y: r.y, w: r.w, h: r.h, rows: [r] });
   }
