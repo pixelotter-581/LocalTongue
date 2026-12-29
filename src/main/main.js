@@ -482,10 +482,12 @@ function setHidden(hidden) {
 /** Whoever asks for a translation wants to see it: that ends a pause. */
 function wake() { if (state.hidden) setHidden(false); }
 
+/** Before the first download there is nothing to translate with. Then a key shows the window with the button for it. */
+const withModel = (action) => () => { if (state.models.translation) return action(); ui.restore(); ui.show(); ui.focus(); };
 const ACTIONS = {
-  frame: () => frameText(),
-  screen: () => readWholeScreen(),
-  voices: () => setVoices(state.hidden || !state.voices),
+  frame: withModel(() => frameText()),
+  screen: withModel(() => readWholeScreen()),
+  voices: withModel(() => setVoices(state.hidden || !state.voices)),
   hide: () => setHidden(!state.hidden),
 };
 let taken = [];
