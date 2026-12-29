@@ -1,0 +1,92 @@
+[
+ {
+  "speaker": "Mara",
+  "text": "What do you want to do now?",
+  "answers": [
+   "Ask about the tower.",
+   "Buy something.",
+   "Leave."
+  ]
+ },
+ {
+  "answers": [
+   "Attack",
+   "Defend",
+   "Use an item",
+   "Run away"
+  ],
+  "text": ""
+ },
+ {
+  "text": "Do you want to save?",
+  "answers": [
+   "Yes",
+   "No"
+  ]
+ },
+ {
+  "speaker": "Mara",
+  "text": "So you came back after all."
+ },
+ {
+  "speaker": "Hauptmann",
+  "text": "Wohin soll die Reise gehen?",
+  "answers": [
+   "Zum alten Hafen.",
+   "In die Berge, auch wenn es schneit.",
+   "Ich bleibe hier."
+  ]
+ },
+ {
+  "speaker": "ミラ",
+  "text": "どこへ行くの？",
+  "answers": [
+   "塔へ行く",
+   "村にもどる",
+   "まだ決めていない"
+  ]
+ },
+ {
+  "text": "本当によろしいですか？",
+  "answers": [
+   "はい",
+   "いいえ"
+  ]
+ },
+ {
+  "speaker": "老人",
+  "text": "你想知道什么？",
+  "answers": [
+   "这座塔的来历",
+   "怎么过河",
+   "没什么，再见"
+  ]
+ },
+ {
+  "speaker": "Капитан",
+  "text": "Что будем делать?",
+  "answers": [
+   "Идём дальше.",
+   "Подождём до утра.",
+   "Возвращаемся."
+  ]
+ },
+ {
+  "speaker": "미라",
+  "text": "어떻게 할까요?",
+  "answers": [
+   "문을 연다",
+   "돌아간다",
+   "기다린다"
+  ]
+ },
+ {
+  "speaker": "Vieil homme",
+  "text": "Que puis-je faire pour toi ?",
+  "answers": [
+   "Parle-moi de la tour.",
+   "Je cherche un bateau.",
+   "Rien, merci."
+  ]
+ }
+]

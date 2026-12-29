@@ -6,7 +6,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 /* A translation laid over the original text. */
 .patch { position: absolute; box-sizing: border-box; border-radius: 6px; overflow: hidden; animation: appear 90ms ease-out; }
 .patch .name { font-weight: 700; white-space: nowrap; }
-.patch .text { overflow-wrap: anywhere; text-wrap: pretty; }
+.patch .text { overflow-wrap: anywhere; text-wrap: pretty; white-space: pre-line; }
+.still .patch { animation: none; }
 .patch[lang="zh"] .text, .patch[lang="ja"] .text, .patch[lang="zh-TW"] .text { overflow-wrap: normal; line-break: strict; }
 .patch.item { white-space: nowrap; display: flex; align-items: center; }
 .patch.item.wraps { white-space: normal; }

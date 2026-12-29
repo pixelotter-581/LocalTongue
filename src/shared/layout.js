@@ -150,17 +150,17 @@ export function describe(lines, known) {
 }
 
 /** The end of a sentence, "1." or "(2)" or a dash in front of an entry, "Weight: 3" */
-const SENTENCE = /[.!?…。！？♪~～]["'”’»」』)\]]*$/, MARK = /^(?:[-–—•·▪►▶>*○●]|\(?\d{1,2}[.):]|（\d{1,2}）)\s*(?=\S)/, LABEL = /^[\p{L}\p{N}][^.!?。！？:：]{0,28}(?::(?=\s|$)|：)/u, VALUE = /^[^.!?。！？:：]{1,28}(?::\s+|：\s*)[+\-−–×]?\d/u;
+export const SENTENCE = /[.!?…。！？♪~～]["'”’»」』)\]]*$/, MARK = /^(?:[-–—•·▪►▶>*○●]|\(?\d{1,2}[.):]|（\d{1,2}）)\s*(?=\S)/, LABEL = /^[\p{L}\p{N}][^.!?。！？:：]{0,28}(?::(?=\s|$)|：)/u, VALUE = /^[^.!?。！？:：]{1,28}(?::\s+|：\s*)[+\-−–×]?\d/u;
 const LOWER = /^\p{Ll}/u;
 /** Words that a sentence does not end with, and no name either. Not "in" or "on": "Log in" is an entry. */
 const BEFORE_MORE = new Set(('the a an of to and or with for from your der die das den dem des ein eine einen einem einer eines und oder mit von vom zum zur zu für auf im aus bei ' +
   'le les la une du de et ou à au aux pour avec dans sur el los las una y con para por en del al il lo gli uno di da per che que qui os um uma dos das em com ' +
   'и в на с от из для к по за не i w z na od dla że').split(' '));
 /** The sentence goes on in the next row: behind a comma, a small word, or a particle ("村の中央に", "마법을"). */
-const goesOn = (text) => /[,;，、を与與把从從를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u.test(text) || (text.includes(' ') && BEFORE_MORE.has(text.split(/[\s'’(]/).at(-1)));
+export const goesOn = (text) => /[,;，、を与與把从從를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u.test(text) || (text.includes(' ') && BEFORE_MORE.has(text.split(/[\s'’(]/).at(-1)));
 const middleX = (r) => r.x + r.w / 2;
 /** Room that the first word of this row needs, with the space in front of it. */
-const firstWord = (r) => (isCjk(r.text[0]) ? 2 : r.text.split(' ')[0].length + 1) * (r.w / Math.max(1, [...r.text].length));
+export const firstWord = (r) => (isCjk(r.text[0]) ? 2 : r.text.split(' ')[0].length + 1) * (r.w / Math.max(1, [...r.text].length));
 
 /**
  * Running text or a list? One row does not tell, so all rows are looked at that stand below each other, up to the end of a
@@ -242,6 +242,12 @@ export function readScreen(lines, height = 0, width = 0) {
     });
     if (b) { Object.assign(b, union(b, r)); b.rows.push(r); } else blocks.push({ x: r.x, y: r.y, w: r.w, h: r.h, rows: [r] });
   }
+  return present(blocks.map((b) => b.rows), height, width);
+}
+
+/** Texts made of these rows, with everything that is needed to put a translation in their place. */
+export function present(groups, height = 0, width = 0) {
+  const blocks = groups.map((rows) => { const { x, y, w, h } = rows.reduce(union); return { x, y, w, h, rows }; });
   // Rows of the same type size are measured slightly differently each time; give those that stand in line with each other the middle value.
   const heights = blocks.map((b) => middleOf(b.rows.map((r) => r.h))), sizes = blocks.map((b) => typeOf(b.rows));
   const usual = (values, n, most) => {

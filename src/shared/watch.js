@@ -8,7 +8,10 @@
 // that spot is left out of account until another text appears.
 // Where the picture behind the text moves, a passing light can spoil a letter. So once the line has been reported,
 // several pictures are combined into one that shows only what stands still, and that one is read as well.
-import { change, ink, keepStill, thumbnail } from './image.js';
+// Where several rows stand below each other, their colours are watched too: they may be answers to choose from, and the
+// translation has to follow when another one is selected.
+import { otherLook } from './answers.js';
+import { change, ink, keepStill, share, thumbnail } from './image.js';
 import { grown, onlySpeck, sameLine, similarity } from './layout.js';
 
 const MOVED = 9; // step in brightness, 0..255, that counts as a change of the picture
@@ -19,17 +22,21 @@ const HOLD = 480; // ms after which a line that seems to stop halfway is read ag
 const RETRY = 450; // ms between readings while the picture gives no rest
 const TYPING = 900; // the same while the text is growing: it will come to rest by itself
 const PATROL = 3000; // ms between readings when only the background moves
+const CHOICE = 140; // ms before reading again when one of several answers looks different from before
 const STILLS = 7; // pictures to combine for the second look
 const SMALL = 0.04; // share of the cells that a blinking arrow may take up
 const SIGN = 10; // cells that such a sign right behind the text may take up
 const STIRRED = 0.1; // share of the picture beside the text that changes when the scene moves
 const FINISHED = /[.!?…。！？♪~～"”’」』)\]*—–-]\s*$/;
 
+/** The letters alone, for comparing. */
+const bare = (text = '') => text.replace(/[^\p{L}\p{N}]/gu, '');
+
 export class Watcher {
   /**
    * @param {object} o
    * @param {(image, afresh: boolean) => Promise<object|null>} o.read  reads a picture: { speaker, text, box, colours, conf, ... }
-   * @param {(event) => void} o.emit  { type: 'line', corrects, ...reading } | { type: 'typing' } | { type: 'clear' }
+   * @param {(event) => void} o.emit  { type: 'line', corrects, ...reading } | { type: 'typing', goesOn } | { type: 'clear' }; goesOn: the line reported still stands there, more is being typed after it
    * @param {() => number} o.clock
    */
   constructor({ read, emit, clock = () => performance.now() }) {
@@ -40,7 +47,7 @@ export class Watcher {
   reset() {
     Object.assign(this, {
       run: (this.run ?? 0) + 1, busy: false, image: null, small: null, letters: null, colours: null, grid: [96, 24],
-      atRead: null, most: null, movedAt: 0, readAt: -1e9, pending: null, sent: null, shown: false, before: null, empty: 0, blinks: null, goneAt: -1e9, mix: null, pendingAt: 0, typing: false, steady: false, unrest: 0,
+      atRead: null, most: null, movedAt: 0, readAt: -1e9, pending: null, sent: null, shown: false, kept: false, before: null, empty: 0, blinks: null, goneAt: -1e9, mix: null, looks: null, looked: false, vain: 0, slips: 0, pendingAt: 0, typing: false, steady: false, unrest: 0,
     });
   }
 
@@ -48,7 +55,7 @@ export class Watcher {
   get moving() { return this.unrest > 0.5; }
 
   /** The line on display is unchanged and needs nothing more: looking less often will do. */
-  get quiet() { return this.shown && this.steady && !this.mix && !this.pending && !this.busy; }
+  get quiet() { return this.shown && this.steady && !this.mix && !this.pending && !this.busy && !this.sent?.answers; }
 
   /** Call regularly; image is the newest picture of the framed area, or null if nothing new has come. */
   async tick(image) {
@@ -73,7 +80,7 @@ export class Watcher {
     if (this.small && letters?.length === this.letters?.length) this.unrest += ((this.#stirred(small, letters) > STIRRED) - this.unrest) / 10;
     Object.assign(this, { image, small, letters });
     // The old letters are gone: take the old translation away now, not after the next reading.
-    if (this.shown && letters && this.atRead?.letters && this.#gone(letters)) { this.shown = false; this.goneAt = now; this.emit({ type: 'typing' }); }
+    if ((this.shown || this.kept) && letters && this.atRead?.letters && this.#gone(letters)) { this.shown = this.kept = false; this.goneAt = now; this.emit({ type: 'typing' }); }
   }
 
   /** Share of the picture that has changed, apart from where there are or were letters. */
@@ -105,11 +112,17 @@ export class Watcher {
     return true;
   }
 
-  /** Has at least this share of the letters of the line shown vanished? */
-  #gone(letters, share = 1 / 3) {
-    const was = this.atRead.letters;
+  /**
+   * Has at least this share of the letters of the line shown vanished? One of several answers may only have changed its colour.
+   * Only the places where the text stands count: a lit window in the scene may have the colour of the letters, and flicker.
+   */
+  #gone(letters, share = this.sent?.answers ? 0.7 : 1 / 3) {
+    const was = this.atRead.letters, [w, h] = this.grid, { places, width, height } = this.sent ?? {};
     let had = 0, lost = 0;
-    for (let i = 0; i < was.length; i++) if (was[i] > 40) { had++; if (letters[i] < was[i] * 0.45) lost++; }
+    for (const b of places ?? [{ x: 0, y: 0, w: width ?? 1, h: height ?? 1 }]) {
+      const x0 = Math.floor((b.x * w) / (width ?? 1)), x1 = Math.ceil(((b.x + b.w) * w) / (width ?? 1)), y1 = Math.min(h, Math.ceil(((b.y + b.h) * h) / (height ?? 1)));
+      for (let y = Math.max(0, Math.floor((b.y * h) / (height ?? 1))); y < y1; y++) for (let i = y * w + Math.max(0, x0), end = y * w + Math.min(w, x1); i < end; i++) if (was[i] > 40) { had++; if (letters[i] < was[i] * 0.45) lost++; }
+    }
     return had > 3 && lost > had * share;
   }
 
@@ -129,15 +142,21 @@ export class Watcher {
   }
 
   #due(now, steady) {
+    this.looked = false;
     if (!this.atRead) return true;
     const calm = now - this.movedAt >= CALM, waited = now - this.readAt;
     if (this.pending && calm && waited >= HOLD) return true;
+    if (this.slips && waited >= Math.min(PATROL, CHOICE * 2 ** this.slips)) return true;
     if (this.letters && this.atRead.letters) {
       if (!steady) return calm || waited >= (this.typing ? TYPING : RETRY);
+      if (this.shown && waited >= Math.min(PATROL, (this.sent?.answers ? CHOICE : RETRY) * 2 ** this.vain) && this.#selected()) return this.looked = true;
       return waited >= PATROL && change(this.small, this.atRead.small) > MOVED;
     }
     return change(this.small, this.atRead.small) > MOVED && (calm || waited >= RETRY);
   }
+
+  /** Has one of the rows lost the colour of its letters? Only for answers does that mean something in front of a moving scene, and so does the ground behind them. */
+  #selected() { return (this.sent?.answers || !this.moving) && Boolean(this.looks?.some(({ box, colours }) => colours.some(([colour, was]) => share(this.image, box, colour) < 0.5 * was))); }
 
   /** Adds the picture to the collection; true when there are enough and the background really moves. */
   #collect(image) {
@@ -185,11 +204,20 @@ export class Watcher {
     if (letters && found.text && !this.#covers(letters, found, image)) this.colours = this.letters = letters = null;
     if (this.sent && found.text && this.sent.speaker === found.speaker && this.#same(this.sent, found)) this.#learnBlinks(letters); else this.blinks = null;
     this.atRead = { small, letters };
+    this.looks = found.looks?.map((r) => ({ box: r, colours: [r.color.fg, ...(found.answers && r.color.spread < 12 ? [r.color.bg] : [])].map((c) => [c, share(image, r, c)]) }));
     this.readAt = now;
     this.#judge(found, now, steady);
   }
 
-  #same(a, b) { return a.speaker === b.speaker && sameLine(a.text, b.text) && !grown(a.text, b.text); }
+  /** The same words from the same person? For answers the letters decide: a stray sign beside one of them does not make other answers, nor does it matter whether they were recognised as such again. */
+  #same(a, b) { return bare(a.speaker) === bare(b.speaker) && ((a.answers && bare(a.text) === bare(b.text)) || (sameLine(a.text, b.text) && !grown(a.text, b.text))); }
+
+  /** A name does not vanish while the words below it stay. If it is missing, it has only been overlooked this time. */
+  #named(found) {
+    const { sent } = this;
+    if (!sent?.speaker || found.speaker || !found.text || !(this.shown || this.kept) || !(bare(found.text) === bare(sent.text) || grown(sent.text, found.text))) return found;
+    return { ...found, speaker: sent.speaker, nameBox: sent.nameBox, answers: found.answers && sent.answers?.[0]?.name ? [sent.answers[0], ...found.answers] : found.answers };
+  }
 
   #covers(letters, { text, box }, image) {
     const [w, h] = this.grid, fx = w / image.width, fy = h / image.height;
@@ -210,25 +238,38 @@ export class Watcher {
   /** @param {number} at  when the picture was taken  @param {boolean} unchanged  the letters were those of the reading before */
   #judge(found, at, unchanged) {
     const now = this.clock(), before = this.before;
+    found = this.#named(found);
     this.typing = Boolean(before && found.text && grown(before.text, found.text));
-    this.before = found.text ? { text: found.text, speaker: found.speaker, since: before && this.#same(before, found) ? before.since : at } : null;
+    this.before = found.text ? { text: found.text, speaker: found.speaker, answers: found.answers, since: before && this.#same(before, found) ? before.since : at } : null;
     if (!found.text) {
       this.pending = null;
       // One empty reading can be a flash or a fade; the second one in a row counts.
-      if (++this.empty === 2 || (this.empty === 1 && !this.shown)) { if (this.sent) this.emit({ type: 'clear' }); this.sent = null; this.shown = false; }
+      if (++this.empty === 2 || (this.empty === 1 && !this.shown)) { if (this.sent) this.emit({ type: 'clear' }); this.sent = null; this.shown = this.kept = false; }
       else if (this.empty < 2) this.atRead.small = null;
       return;
     }
     this.empty = 0;
+    const slips = this.slips;
+    this.slips = 0;
     // The letters have not changed, so a different reading is a slip, unless it comes twice.
-    if (this.shown && unchanged && !this.#same(this.sent, found) && (similarity(this.sent.text, found.text) > 0.7 || !(before && this.#same(before, found)))) return;
+    if (this.shown && unchanged && !found.answers && !this.#same(this.sent, found) && (similarity(this.sent.text, found.text) > 0.7 || !(before && this.#same(before, found)))) return;
     if (this.sent && this.#same(this.sent, found)) {
       this.pending = null;
+      // Did a row look different, but nothing else has been selected? Then the scene shines through, and there is less hurry the next time.
+      if (this.looked) this.vain = found.answers && otherLook(this.sent.answers, found.answers) ? 0 : this.vain + 1;
       // Unless this was still a picture from before the letters went away.
-      if (!this.shown && this.readAt > this.goneAt) this.#line(found);
+      if (!this.shown && this.readAt > this.goneAt || found.answers && otherLook(this.sent.answers, found.answers)) this.#line(found);
       return;
     }
-    if (this.shown) { this.shown = false; this.emit({ type: 'typing' }); }
+    // Only more after what has been reported? A question often stands complete before the answers appear below it.
+    const goesOn = Boolean(this.sent) && bare(this.sent.speaker) === bare(found.speaker) && grown(this.sent.text, found.text);
+    // While the selection moves, a passing light may be read as a letter. The answers stay until they have been read differently twice in the same way.
+    if (this.shown && (this.sent.answers || found.answers) && !goesOn && similarity(bare(this.sent.text), bare(found.text)) > 0.8) {
+      if (!(before && this.#same(before, found))) { this.slips = slips + 1; return; }
+      // The same words, but now there is a name above them, or they have turned out to be answers.
+      if (bare(this.sent.text) === bare(found.text)) { this.#line(found); return; }
+    }
+    if (this.shown || (this.kept && !goesOn)) { this.shown = false; this.kept = goesOn; this.emit({ type: 'typing', goesOn }); }
     this.pending = found;
     this.pendingAt = at;
     const finished = FINISHED.test(found.text);
@@ -238,11 +279,13 @@ export class Watcher {
 
   #line(found) {
     this.pending = null;
-    this.sent = { text: found.text, speaker: found.speaker, conf: found.conf };
+    if (this.sent?.text !== found.text) this.vain = 0;
+    this.sent = { text: found.text, speaker: found.speaker, conf: found.conf, answers: found.answers, nameBox: found.nameBox, places: found.box && found.width ? [found.box, found.nameBox].filter(Boolean) : null, width: found.width, height: found.height };
     this.shown = true;
+    this.kept = false;
     // Light letters on a darker picture or the other way round? With both at once there is no second look.
     const sides = (found.colours ?? []).map((c) => c.bg && Math.sign(c.fg[0] * 2 + c.fg[1] * 5 + c.fg[2] - c.bg[0] * 2 - c.bg[1] * 5 - c.bg[2]));
-    this.mix = sides.length && sides.every((s) => s && s === sides[0]) ? { darkest: sides[0] > 0, count: 0, moved: false, small: this.small } : null;
+    this.mix = !found.answers && sides.length && sides.every((s) => s && s === sides[0]) ? { darkest: sides[0] > 0, count: 0, moved: false, small: this.small } : null;
     this.emit({ type: 'line', ...found, moving: this.moving });
   }
 }

@@ -174,6 +174,9 @@ export function menuWord(text, target, source = '') {
   return (capitals ? out.toLocaleUpperCase(target) : out) + (tail && !out.endsWith('.') ? tail.trimEnd() : '');
 }
 
+/** Is this such a word, in whatever language? */
+export const isMenuWord = (text) => FOUND.has(keyOf(text.trim().replace(/[\s.…:：!！?？]+$/u, '')));
+
 /** The same for a speaker who is only called "me", "you" or "everyone". "Io" and "Ty" are names, unless the game is Italian or Polish. */
 export function speakerWord(name, target, source = '') {
   const column = ORDER.indexOf(target), found = WHO.FOUND.get(keyOf(name));

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languages.js';
 import { withoutLetters } from '../shared/backdrop.js';
-import { readScreen, similarity } from '../shared/layout.js';
+import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
 import { Conversation } from './conversation.js';
 import { Front } from './front.js';
@@ -117,21 +117,24 @@ function clearDialogue() {
 }
 
 async function onText(event) {
-  if (event.type !== 'line') { timing('away'); clearDialogue(); return; }
+  if (event.type !== 'line') {
+    // The game goes on typing after it: this translation stays in its place, or is finished, until more than that is ready.
+    if (event.goesOn && current) { current.goesOn = true; timing('goes on'); return; }
+    timing('away'); clearDialogue(); return;
+  }
   timing('settled', { text: event.text, ocr: Math.round(event.ms) });
+  if (event.answers && !event.corrects && current?.event.answers && !current.failed && sameChoice(current.event.answers, event.answers)) {
+    // Only the selection has moved. The translations stay, now in the new colours, and what is still missing goes on.
+    Object.assign(current, { event, turn: (current.turn ?? 0) + 1, goesOn: false });
+    timing('selected');
+    if (current.seen) await drawAnswers(current);
+    return;
+  }
   // A second look at the same line: what is shown stays until the better translation is complete.
-  const quietly = event.corrects && current?.done;
+  const before = current?.seen && (current.goesOn || (event.corrects && current.done)) ? { text: current.text, out: current.out } : null;
   current?.stop.abort();
-  const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now() };
+  const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now(), before };
   current = me;
-  noteSource(event.text);
-  const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } drawDialogue(me, text, name); };
-  try {
-    const out = await translator.line({ text: event.text, speaker: event.speaker, corrects: event.corrects, signal: me.stop.signal, onText: quietly ? undefined : show });
-    if (!out || current !== me) return;
-    me.done = true;
-    timing('translated', { text: out.text, ms: Math.round(out.ms), cached: out.cached });
-    if (out.same) { dialogueOverlay.send('dialogue', null); return; }
   if (!await fromTheGame(event)) {
     timing('elsewhere', { text: event.text });
     if (current === me) dialogueOverlay.send('dialogue', null);
@@ -139,10 +142,51 @@ async function onText(event) {
     do await new Promise((resolve) => setTimeout(resolve, 1500)); while (current === me && !await fromTheGame(event));
   }
   if (current !== me) return;
+  noteSource(event.text);
+  const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } me.text = text; drawDialogue(me, text, name); };
+  try {
+    if (event.answers) { await showAnswers(me); return; }
+    const out = await translator.line({ text: event.text, speaker: event.speaker, corrects: event.corrects, signal: me.stop.signal, onText: !before ? show : event.corrects ? undefined : (text, name) => { if (text.length > (before.text?.length ?? 0)) show(text, name); } });
+    if (!out || current !== me) return;
+    me.done = true;
+    timing('translated', { text: out.text, ms: Math.round(out.ms), cached: out.cached });
+    if (out.same) { dialogueOverlay.send('dialogue', null); return; }
     show(out.text, out.name);
     addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
     translator.learnMentioned();
-  } catch (e) { failed(e); }
+  } catch (e) { me.failed = true; failed(e); }
+}
+
+const letters = (text) => text.replace(/[^\p{L}\p{N}]/gu, '');
+const sameChoice = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.said === b[i].said && ((letters(x.text) && letters(x.text) === letters(b[i].text)) || sameLine(x.text, b[i].text)));
+let choice = null; // the last answers: when the game draws them afresh, their translations are still here
+
+/** Answers to choose from. Each stays in its own place, so that the game's arrow or colour still shows which one is selected. */
+async function showAnswers(me) {
+  const { event } = me, { signal } = me.stop, title = event.answers.findIndex((a) => a.name), lang = target();
+  const again = !event.corrects && choice?.lang === lang && sameChoice(choice.answers, event.answers);
+  if (!again) choice = { answers: event.answers, lang, out: [], listed: event.corrects };
+  const { out } = Object.assign(me, { out: choice.out, turn: again ? 1 : 0 }), mine = choice, shown = !me.before ? 0 : me.before.out?.filter(Boolean).length ?? 1;
+  for (const [i, a] of event.answers.entries()) {
+    if (i === title || out[i] !== undefined) continue;
+    if (me.turn && out.length) await drawAnswers(me);
+    const said = a.said ? await translator.line({ text: a.text, speaker: event.speaker, said: !event.corrects, signal }) : { text: await translator.answer(a.text, { signal }) };
+    if (!said?.text || current !== me) return;
+    if (title >= 0 && !out[title]) out[title] = said.name || await translator.single(event.answers[title].text, { signal }) || event.answers[title].text;
+    if (current !== me) return;
+    out[i] = said.text === a.text ? '' : said.text; // in the player's language already
+    if (out.filter(Boolean).length <= shown) continue; // the question alone is on display already
+    if (!me.seen) { me.seen = true; timing('first'); }
+    await drawAnswers(me);
+  }
+  if (current !== me) return;
+  if (!me.seen) { me.seen = true; timing('first'); }
+  await drawAnswers(me);
+  me.done = true;
+  const text = event.answers.map((a, i) => out[i] || a.text).join(' / ');
+  timing('translated', { text, answers: event.answers.length });
+  if (!mine.listed) addToTranscript({ kind: 'text', speaker: '', name: '', original: event.answers.map((a) => a.text).join(' / '), text, ms: performance.now() - me.at });
+  mine.listed = true;
 }
 
 /** The line on display once more, so that the player sees at once what a change does. */
@@ -159,19 +203,37 @@ function steadied() {
 }
 let usualSize = steadied(), usualName = steadied(); // begin afresh with every frame
 
-/** From the framed area's pixels to the overlay window's own coordinates. */
-async function drawDialogue(me, text, name) {
-  const { event } = me;
-  me.type ??= usualSize(event.size);
-  me.nameType ??= event.nameSize ? usualName(event.nameSize / event.size) : 1;
+/** Where the framed area r and the window o around it are on the display, and how to get there from the picture: scale k, function place. */
+function frame({ width }) {
   const region = settings.get('region');
   const d = displayById(region.displayId).bounds;
   const r = { x: d.x + region.x * d.width, y: d.y + region.y * d.height, width: region.w * d.width, height: region.h * d.height };
   const margin = Math.round(d.height * 0.13);
   const x = Math.max(d.x, r.x - margin), y = Math.max(d.y, r.y - margin);
   const o = { x, y, width: Math.min(d.x + d.width, r.x + r.width + margin) - x, height: Math.min(d.y + d.height, r.y + r.height + margin) - y };
-  const k = r.width / event.width;
-  const place = (b) => b && { x: r.x - Math.round(o.x) + b.x * k, y: r.y - Math.round(o.y) + b.y * k, w: b.w * k, h: b.h * k };
+  const k = r.width / width;
+  return { r, o, k, place: (b) => b && { x: r.x - Math.round(o.x) + b.x * k, y: r.y - Math.round(o.y) + b.y * k, w: b.w * k, h: b.h * k } };
+}
+
+async function drawAnswers(me) {
+  const { r, o, k, place } = frame(me.event), lang = target(), style = settings.get('style'), { turn } = me;
+  const list = me.event.answers.flatMap((a, i) => (me.out[i] ? [{ ...a, text: a.mark + me.out[i] }] : []));
+  if (!list.length || list.every((a) => a.name)) { dialogueOverlay.send('dialogue', null); return; }
+  // Beside or below the original they stand in rows like one text.
+  if (settings.get('visibleInRecordings') || style === 'below') { me.drawn = true; await drawDialogue(me, list.filter((a) => !a.name).map((a) => a.text).join('\n'), list.find((a) => a.name)?.text); return; }
+  await dialogueOverlay.place(o);
+  if (current !== me || turn !== me.turn) return;
+  dialogueOverlay.send('answers', {
+    id: `${me.id}.${turn}`, still: turn > 0 || Boolean(me.before), width: r.x - o.x + r.width, style, size: settings.get('textSize'), lang,
+    blocks: list.map(({ patch, ...a }) => ({ ...a, ...place(a), patch: patch && { ...patch, ...place(patch) }, lineHeight: a.lineHeight * k, type: a.size * k, indent: (a.indent ?? 0) * k, roomLeft: a.roomLeft === null ? null : a.roomLeft * k, roomRight: a.roomRight === null ? null : a.roomRight * k })),
+  });
+}
+
+async function drawDialogue(me, text, name) {
+  const { event } = me;
+  me.type ??= usualSize(event.size);
+  me.nameType ??= event.nameSize ? usualName(event.nameSize / event.size) : 1;
+  const { r, o, k, place } = frame(event);
   await dialogueOverlay.place(o);
   if (current !== me) return;
   const lang = target();
@@ -179,7 +241,7 @@ async function drawDialogue(me, text, name) {
   const patch = !me.drawn && event.patch ? { ...event.patch, ...place(event.patch) } : null;
   me.drawn = true;
   dialogueOverlay.send('dialogue', {
-    id: me.id, text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
+    id: me.id, still: Boolean(me.before), text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
     patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang, rtl: LANGUAGES[lang].rtl,
   });

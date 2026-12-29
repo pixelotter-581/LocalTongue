@@ -1,5 +1,5 @@
 // A stand-in for a game, to test LocalTongue against: moving picture, typed-out dialogue, voices.
-//   electron test/game [--lines=file.json] [--log=file.jsonl] [--style=box] [--pause=2500] [--limit=20] [--voice=file.wav] [--loop=seconds] [--delay=milliseconds] [--screen=menu|title] [--language=ja] [--backdrop=yes] [--still=yes] [--arrow=yes] [--record=folder] [--x=100] [--y=60]
+//   electron test/game [--lines=file.json] [--log=file.jsonl] [--style=box] [--pause=2500] [--limit=20] [--voice=file.wav] [--loop=seconds] [--delay=milliseconds] [--screen=menu|title] [--language=ja] [--backdrop=yes] [--still=yes] [--arrow=yes] [--choice=arrow|heart|colour|bar|number] [--record=folder] [--x=100] [--y=60]
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const fs = require('node:fs'), path = require('node:path');
 const opt = Object.fromEntries(process.argv.filter((a) => /^--\w+=/.test(a)).map((a) => [a.slice(2, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
@@ -8,8 +8,8 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 ipcMain.on('log', (_e, name, data) => { if (opt.log) fs.appendFileSync(opt.log, `${JSON.stringify({ at: Date.now(), name, ...data })}\n`); });
 ipcMain.on('end', () => app.quit());
 /** Keep pictures of the dialogue box, about 16 a second, for scripts/replay.mjs. */
-async function record(w, dir) {
-  const rect = { x: 110, y: 514, width: 1060, height: 170 }, { deflateRaw } = require('node:zlib');
+async function record(w, dir, tall) {
+  const rect = { x: 110, y: 684 - tall, width: 1060, height: tall }, { deflateRaw } = require('node:zlib');
   fs.mkdirSync(dir, { recursive: true });
   for (let n = 0; !w.isDestroyed(); n++) {
     const at = Date.now(), picture = await w.webContents.capturePage(rect).catch(() => null);
@@ -24,9 +24,10 @@ app.whenReady().then(async () => {
   if (opt.backdrop) await new BrowserWindow({ ...screen.getPrimaryDisplay().bounds, frame: false, focusable: false, backgroundColor: '#000' }).loadURL('about:blank');
   const w = new BrowserWindow({ x: Number(opt.x ?? 100), y: Number(opt.y ?? 60), width: 1280, height: 720, useContentSize: true, frame: false, title: 'Test Game', backgroundColor: '#000', webPreferences: { nodeIntegration: true, contextIsolation: false, backgroundThrottling: false } });
   const lines = JSON.parse(fs.readFileSync(opt.lines ?? path.join(__dirname, 'lines.json'), 'utf8'));
-  const voices = (opt.voice ?? '').split(',').filter(Boolean).map((f) => ({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') }));
+  // Answers to choose from need a higher box. They are in choices.json: --lines=test/game/choices.json --choice=arrow
+  const tall = lines.some((l) => l.answers) ? 226 : 170, voices = (opt.voice ?? '').split(',').filter(Boolean).map((f) => ({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') }));
   if (opt.screen) { await w.loadFile(path.join(__dirname, `${opt.screen}.html`), { search: opt.language ?? '' }); return; }
   await w.loadFile(path.join(__dirname, 'index.html'), { search: opt.still ? 'still' : '' });
-  if (opt.record) record(w, opt.record);
-  w.webContents.send('play', { lines: lines.slice(Number(opt.from ?? 0)).slice(0, Number(opt.limit ?? 1000)), style: opt.style ?? 'box', pause: Number(opt.pause ?? 2500), speed: Number(opt.speed ?? 45), volume: Number(opt.volume ?? 0.1), music: Number(opt.music ?? 0), arrow: opt.arrow === 'yes', loop: Number(opt.loop ?? 0), delay: Number(opt.delay ?? 0), voices, bounds: w.getContentBounds() });
+  if (opt.record) record(w, opt.record, tall);
+  w.webContents.send('play', { lines: lines.slice(Number(opt.from ?? 0)).slice(0, Number(opt.limit ?? 1000)), style: opt.style ?? 'box', pause: Number(opt.pause ?? 2500), speed: Number(opt.speed ?? 45), volume: Number(opt.volume ?? 0.1), music: Number(opt.music ?? 0), arrow: opt.arrow === 'yes', loop: Number(opt.loop ?? 0), delay: Number(opt.delay ?? 0), voices, bounds: w.getContentBounds(), choice: opt.choice ?? 'arrow', tall });
 });

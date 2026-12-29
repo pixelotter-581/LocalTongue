@@ -1,6 +1,7 @@
 // Reads one framed dialogue box again and again and remembers what helps to read it: the last picture, where
 // the rows of text usually stand, and who has spoken. Used by the program and by scripts/replay.mjs alike.
-import { ink, onlyInk } from '../shared/image.js';
+import { aims, alone, answers, earlyRows, loneSign, remember, wasPointer } from '../shared/answers.js';
+import { ink, onlyInk, share, textColors } from '../shared/image.js';
 import { describe, similarity } from '../shared/layout.js';
 import { repair } from './ocr.js';
 
@@ -87,7 +88,7 @@ export class Fixtures {
 export class BoxReader {
   /** @param {import('./ocr.js').Ocr} ocr  @param {string} recogniser  'auto' or the name of one */
   constructor(ocr, recogniser = 'auto') {
-    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null });
+    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, reach: 0, nameAt: null });
   }
 
   /** @param {boolean} [o.afresh]  a second look: do not rely on the last picture */
@@ -96,12 +97,18 @@ export class BoxReader {
     const known = this.wanted !== 'auto' ? this.wanted : this.reads++ % 60 !== 59 && this.settled;
     if (afresh || (this.before && known !== this.before.recogniser)) this.before = null;
     const options = { recogniser: known || 'auto', maxSide, before: this.before, textHeight: this.before ? this.height : 0, places: this.places };
-    let { lines, recogniser, strange } = await this.ocr.read(image, options), found = describe(this.fixtures.without(lines, this.speakers), this.speakers);
+    let { lines, recogniser, strange } = await this.ocr.read(image, options), own = this.fixtures.without(lines, this.speakers), found = describe(own, this.speakers);
     if (!found.text && this.colours && this.#inked(image)) {
       // There are letters, but the picture behind them has led the finder astray. Look for the colour of the text alone.
-      const other = await this.ocr.read(image, { ...options, textHeight: 0, findIn: onlyInk(image, this.colours) }), better = describe(this.fixtures.without(other.lines, this.speakers), this.speakers);
-      if (better.text && better.conf > 0.85) { lines = other.lines; found = better; }
+      const other = await this.ocr.read(image, { ...options, textHeight: 0, findIn: onlyInk(image, this.colours) }), rows = this.fixtures.without(other.lines, this.speakers), better = describe(rows, this.speakers);
+      if (better.text && better.conf > 0.85) { lines = other.lines; own = rows; found = better; }
     }
+    if (found.text && !found.speaker) {
+      const name = await this.#name(image, lines, recogniser), named = name && describe([name, ...own], this.speakers);
+      if (named?.speaker) { lines = [name, ...lines]; own = [name, ...own]; found = named; }
+    }
+    const choice = found.text ? await this.#choice(own, image, recogniser) : null;
+    if (choice) found = { ...found, ...choice };
     if (!known) this.settled = found.text ? recogniser : '';
     // Perhaps what cannot be read is in another script: choose again. But not every time, it may be a pattern in the picture.
     if (!strange) this.doubts = 0;
@@ -112,10 +119,60 @@ export class BoxReader {
       this.height = lines.some((l) => l.color.spread > BUSY) ? 0 : Math.min(...lines.map((l) => l.h));
       if (found.speaker && found.conf > 0.9) this.speakers.add(found.speaker);
       this.places.learn(lines);
+      if (found.conf > 0.9) this.reach = Math.max(this.reach, found.box.x + found.box.w);
+      if (found.speaker && found.nameBox && found.conf > 0.9) this.#nameSeen(found.nameBox);
     }
     this.before = { recogniser: known || this.settled, image, lines };
     // Once more over the whole text: a word may go on in the next row.
-    return { ...found, text: repair(found.text), width: image.width, height: image.height };
+    return { ...found, text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
+  }
+
+  #nameSeen({ x, y, h }) {
+    const p = this.nameAt;
+    if (p && Math.abs(p.x - x) < 0.6 * h && Math.abs(p.y - y) < 0.6 * h) Object.assign(p, { x: p.x + (x - p.x) / 4, y: p.y + (y - p.y) / 4, h: p.h + (h - p.h) / 4, n: Math.min(9, p.n + 1) });
+    else if (!p || --p.n < 1) this.nameAt = { x, y, h, n: 1 };
+  }
+
+  /** The finder overlooks a name of two letters now and then. Where names usually stand and nothing was found, it looks once more, at that strip alone. */
+  async #name(image, lines, recogniser) {
+    const p = this.nameAt;
+    if (!p || p.n < 2 || lines.some((l) => Math.min(l.y + l.h, p.y + p.h) - Math.max(l.y, p.y) > 0.3 * Math.min(l.h, p.h) && l.x < p.x + 6 * p.h && l.x + l.w > p.x - p.h)) return null;
+    const x = Math.max(0, p.x - p.h), y = Math.max(0, p.y - 0.6 * p.h), area = { x, y, w: Math.min(image.width - x, 12 * p.h), h: Math.min(image.height - y, 2.2 * p.h) };
+    const rows = (await this.ocr.readIn(image, area, { recogniser, minConf: 0.88 })).filter((l) => Math.abs(l.x - p.x) < 0.6 * p.h && Math.abs(l.y - p.y) < 0.4 * p.h && l.h > 0.7 * p.h && l.h < 1.5 * p.h && /\p{L}{2}|\p{Lo}/u.test(l.text));
+    return rows.length === 1 ? rows[0] : null;
+  }
+
+  /** Is there an arrow, a hand or a heart in front of one row? Returns the lines without it and the one it points at, if any. */
+  async #pointer(lines, image, recogniser) {
+    const lone = loneSign(lines), found = [];
+    if (lone) { const rest = lines.filter((l) => l !== lone.sign); return { lines: rest, lone, row: alone(image, lone.row, rest) && lone.row }; }
+    for (const { row, x } of earlyRows(image, lines)) {
+      // The second reading stays with the row for as long as its letters are the same.
+      if (row.rest?.at !== x) row.rest = { at: x, line: await this.ocr.from(image, row, x, recogniser) };
+      const sign = wasPointer(row.text, row.rest.line.text, aims(image, row.rest.line));
+      row.rest.line.aimed = sign === 'aimed';
+      if (sign) found.push(row);
+    }
+    if (found.length !== 1) return { lines, row: found.length ? false : null };
+    const [row] = found, rest = lines.map((l) => (l === row ? row.rest.line : l));
+    return alone(image, row.rest.line, rest) ? { lines: rest, row: row.rest.line } : { lines, row: false };
+  }
+
+  /** Can the player choose between several answers here? */
+  async #choice(lines, image, recogniser) {
+    if (lines.length < 2) { this.looks = null; return { looks: null }; }
+    // A row whose letters are the same was not read again; it may have been selected all the same.
+    const { before } = this, lost = (l, c) => share(image, l, c) < 0.5 * share(before.image, l, c);
+    for (const l of lines) if (before?.lines.includes(l) && (lost(l, l.color.fg) || lost(l, l.color.bg))) l.color = textColors(image, l);
+    const pointer = await this.#pointer(lines, image, recogniser), choice = pointer.row && answers(pointer.lines, { known: this.speakers, image, before: this.looks, reach: this.reach, pointer: pointer.row });
+    if (choice || pointer.lone) lines = pointer.lines; // otherwise it may have been a letter after all
+    const found = choice || answers(lines, { known: this.speakers, image, before: this.looks, reach: this.reach, pointer: pointer.row === false ? false : undefined }), tall = Math.max(...lines.map((l) => l.h));
+    const looks = lines.filter((l) => l.h > 0.6 * tall).map(({ x, y, w, h, color }) => ({ x, y, w, h, color })); // no specks of light
+    this.looks = remember(lines, this.looks, image.width, found?.texts ?? null);
+    if (!found) return { looks };
+    const list = found.list.map((b) => ({ ...b, text: repair(b.text) })), name = list.find((b) => b.name), texts = list.filter((b) => !b.name);
+    const x = Math.min(...texts.map((b) => b.x)), y = Math.min(...texts.map((b) => b.y)), w = Math.max(...texts.map((b) => b.x + b.w)) - x, h = Math.max(...texts.map((b) => b.y + b.h)) - y;
+    return { speaker: found.speaker, nameBox: name ? { x: name.x, y: name.y, w: name.w, h: name.h } : null, text: texts.map((b) => b.text).join('\n'), box: { x, y, w, h }, answers: list, looks };
   }
 
   #inked(image) { return ink(image, this.colours, 96, 24).reduce((n, v) => n + (v > 40), 0) > 6; }

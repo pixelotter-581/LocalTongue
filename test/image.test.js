@@ -34,6 +34,26 @@ test('the border of a button is not taken for the background of its text', () =>
   assert.ok(spread < 26);
 });
 
+test('a bar that closely fits the text is its background', () => {
+  const width = 300, height = 120, data = new Uint8ClampedArray(width * height * 4);
+  const fill = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); };
+  const letters = (y) => { for (let i = 0; i < 9; i++) fill(66 + i * 10, y, 70 + i * 10, y + 24, [255, 255, 255]); };
+  fill(0, 0, width, height, [11, 15, 31]); fill(55, 24, 167, 69, [60, 90, 170]); letters(34); letters(82);
+  for (const [dx, dy, dw, dh] of [[0, 0, 0, 0], [0.7, 0.03, 0.5, 0.43], [4, 3, -8, -6], [-2, -3, 4, 5]]) {
+    const { bg, fg } = textColors({ data, width, height }, { x: 50 + dx, y: 21 + dy, w: 120 + dw, h: 49 + dh });
+    assert.deepEqual([bg, fg], [[60, 90, 170], [255, 255, 255]], `${[dx, dy, dw, dh]}`);
+  }
+  assert.deepEqual(textColors({ data, width, height }, { x: 58, y: 76, w: 106, h: 38 }).bg, [11, 15, 31]);
+});
+
+test('the colour of very thin letters is not taken for that of the ground', () => {
+  const width = 300, height = 40, data = new Uint8ClampedArray(width * height * 4).fill(255);
+  for (let i = 0; i < data.length; i += 4) data.set([18, 20, 34], i);
+  for (let k = 0; k < 14; k++) for (let y = 12; y < 28; y++) data.set([245, 245, 245], (y * width + 24 + k * 18) * 4); // one pixel wide
+  const { fg, bg } = textColors({ data, width, height }, { x: 20, y: 8, w: 250, h: 24 });
+  assert.deepEqual([fg, bg], [[245, 245, 245], [18, 20, 34]]);
+});
+
 test('only what has the colour of the text stays in the picture', () => {
   const data = new Uint8ClampedArray([250, 251, 250, 255, 10, 11, 12, 255, 56, 76, 72, 255, 246, 252, 250, 255]);
   const { data: out } = onlyInk({ data, width: 4, height: 1 }, [{ fg: [248, 252, 250], contrast: 180 }]);

@@ -160,7 +160,8 @@ const watcher = new Watcher({
   },
   emit({ image, ...event }) {
     // In front of a moving scene a still piece of it would stand out more than a plate.
-    if (event.type === 'line' && !event.moving) event.patch = withoutLetters(image, [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], event.lineHeight);
+    if (event.answers) event.answers = event.answers.map((a) => ({ ...a, patch: event.moving || a.color.tight || a.color.spread < 3 ? null : withoutLetters(image, [a], a.lineHeight) }));
+    else if (event.type === 'line' && !event.moving) event.patch = withoutLetters(image, [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], event.lineHeight);
     window.lt.call('text', event);
   },
 });

@@ -18,7 +18,7 @@ const settled = () => new Promise((r) => setImmediate(r));
 
 async function replay(dir) {
   const names = (await readdir(dir)).filter((f) => f.endsWith('.z')).sort();
-  const log = (await readFile(path.join(dir, 'log.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.name === 'line');
+  const all = (await readFile(path.join(dir, 'log.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l)), log = all.filter((e) => e.name === 'line'), selected = all.filter((e) => e.name === 'select');
   let now = 0, waiting = null, reads = 0, again = 0, looks = 0, skipped = false;
   const reader = new BoxReader(ocr);
   const events = [];
@@ -65,6 +65,19 @@ async function replay(dir) {
   delays.sort((a, b) => a - b);
   console.log(`${path.basename(dir)}: ${good} of ${log.length} lines right to the letter in the end (${corrected} thanks to the second look, ${again} looks), ${early} reported again, after ${delays[delays.length >> 1]} ms (median), ${delays.at(-1)} ms (longest), ${reads} readings, ${looks} of ${names.length} pictures looked at`);
   if (process.argv.includes('--all')) for (const e of [...events, ...log.map((l) => ({ ...l, type: 'SHOWN' }))].sort((x, y) => x.at - y.at)) console.log(`   ${((e.at - log[0].at) / 1000).toFixed(2).padStart(6)} ${e.type.padEnd(6)} ${e.speaker ?? ''}: ${e.text ?? ''} ${e.conf?.toFixed(4) ?? ''} ${e.colours && typeof e.colours === 'string' ? e.colours : ''}`);
+  // Another answer has been selected: how soon does the translation follow?
+  const follow = selected.map((s, i) => said.find((e) => e.answers && e.at > s.at && e.at < (selected[i + 1]?.at ?? Infinity) && e.at < s.at + 1400)).map((e, i) => (e ? e.at - selected[i].at : Infinity)).sort((a, b) => a - b);
+  // While the player chooses, the translation should not go away and come back.
+  const flashes = log.flatMap((l, i) => {
+    if (!l.answers) return [];
+    const from = said.find((e) => e.answers && e.at > l.at - 300)?.at ?? Infinity, to = Math.max(0, ...selected.filter((s) => s.at > l.at && s.at < (log[i + 1]?.began ?? log[i + 1]?.at ?? Infinity)).map((s) => s.at)) + 1200;
+    return events.filter((e) => ((e.type === 'typing' && !e.goesOn) || e.type === 'clear') && e.at > from && e.at < to).map((e) => ({ at: e.at, line: l, next: said.find((f) => f.at > e.at) }));
+  });
+  if (selected.length) console.log(`   ${flashes.length} times the translation went away during a choice`);
+  if (verbose) for (const f of flashes) console.log(`      ${((f.at - log[0].at) / 1000).toFixed(2)} s, back after ${f.next ? f.next.at - f.at : '-'} ms: ${f.next?.text.replaceAll('\n', ' | ')}`);
+  if (follow.length) console.log(`   ${follow.filter(Number.isFinite).length} of ${follow.length} changes of the selection followed, after ${follow[follow.length >> 1]} ms (median); ${log.filter((l) => l.answers && said.some((e) => e.answers && e.text === l.text)).length} of ${log.filter((l) => l.answers).length} choices told apart exactly`);
+  const choices = said.filter((e) => e.answers);
+  if (choices.length) console.log(`   ${choices.length} times answers to choose from: ${[...new Set(choices.map((e) => e.text.replaceAll('\n', ' | ')))].slice(0, 12).join('  ///  ')}`);
   if (verbose) for (const w of wrong) console.log('  ', w.shown, '\n     ', w.reported.join('\n      '));
 }
 for (const dir of folders) await replay(dir);

@@ -77,6 +77,8 @@ export const repair = (t) => (GERMAN.test(t) ? t.replace(/(?<=\p{L}[aeiouäöü]
   .replace(/(?<=[\u30a1-\u30fa\u30fc])[へべぺ](?=[\u30a1-\u30fa\u30fc])/g, (c) => 'ヘベペ'['へべぺ'.indexOf(c)])
   // A long vowel at the end of a cry, read as the number one.
   .replace(/(?<=[ぁ-おかがなねはへまゃやゅゆょよらわ])一(?=[。、！？!?…」』♪~～]|$)/g, 'ー')
+  // 行< is 行く.
+  .replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff])[<＜](?![<＜\w])/g, (c) => (/[\u3040-\u30ff]/.test(t) ? 'く' : c))
   // Korean is written with a space after punctuation, which the reader likes to swallow.
   .replace(/(?<=\p{Script=Hangul}[.,!?…])(?=\p{L})/gu, ' ')
   // Dots melt together or come out as a mixture. One spelling for all, or the same line would look like two.
@@ -132,6 +134,13 @@ export class Ocr {
     return (this.det ??= this.#session('det'));
   }
 
+  /** Text in one part of the picture, where the finder has perhaps missed a short row. */
+  async readIn(img, area, { recogniser = 'main', minConf = 0.9 } = {}) {
+    const boxes = await this.detect(img, 1280, area), lines = [];
+    for (const b of boxes) lines.push(...await this.#row(img, b, boxes, { recogniser, minConf }));
+    return lines;
+  }
+
   /** @param {'main'|'korean'|'cyrillic'} name */
   async recogniser(name) {
     if (!this.rec.has(name)) {
@@ -143,18 +152,19 @@ export class Ocr {
     return this.rec.get(name);
   }
 
-  async detect(img, maxSide = 1280) {
+  /** @param {{x, y, w, h}} [area]  the part of the picture to look at */
+  async detect(img, maxSide = 1280, area = { x: 0, y: 0, w: img.width, h: img.height }) {
     const session = await this.detector(isScreen(img));
-    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
-    const w = Math.max(32, Math.round((img.width * k) / 32) * 32), h = Math.max(32, Math.round((img.height * k) / 32) * 32);
-    const input = cropToTensor(img, 0, 0, img.width, img.height, w, h, DET_MEAN, DET_STD);
+    const k = Math.min(1, maxSide / Math.max(area.w, area.h));
+    const w = Math.max(32, Math.round((area.w * k) / 32) * 32), h = Math.max(32, Math.round((area.h * k) / 32) * 32);
+    const input = cropToTensor(img, area.x, area.y, area.w, area.h, w, h, DET_MEAN, DET_STD);
     const out = await session.run({ [session.inputNames[0]]: new this.ort.Tensor('float32', input, [1, 3, h, w]) });
     const map = out[session.outputNames[0]];
     const mh = map.dims.at(-2), mw = map.dims.at(-1);
-    const fx = img.width / mw, fy = img.height / mh;
+    const fx = area.w / mw, fy = area.h / mh;
     return mapToBoxes(map.data, mw, mh).map((b) => {
       const x = Math.max(0, b.x * fx), y = Math.max(0, b.y * fy);
-      return { x, y, w: Math.min(img.width, (b.x + b.w) * fx) - x, h: Math.min(img.height, (b.y + b.h) * fy) - y, score: b.score };
+      return { x: area.x + x, y: area.y + y, w: Math.min(area.w, (b.x + b.w) * fx) - x, h: Math.min(area.h, (b.y + b.h) * fy) - y, score: b.score };
     });
   }
 
@@ -165,6 +175,12 @@ export class Ocr {
     const out = await session.run({ [session.inputNames[0]]: new this.ort.Tensor('float32', input, [1, 3, REC_HEIGHT, w]) });
     const t = out[session.outputNames[0]];
     return ctcDecode(t.data, t.dims[1], t.dims[2], chars);
+  }
+
+  /** The same row once more, but beginning further to the right. */
+  async from(img, row, x, recogniser) {
+    const box = { x, y: row.y, w: row.x + row.w - x, h: row.h }, { text, conf } = await this.recognise(img, box, recogniser);
+    return { ...row, ...box, text: clean(text), conf };
   }
 
   /**

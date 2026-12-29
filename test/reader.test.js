@@ -50,6 +50,23 @@ test('letters that the picture hides from the finder are looked for by their col
   assert.equal(asked.length, 4);
 });
 
+test('a short name that the finder has overlooked is looked for where names usually stand', async () => {
+  const BLUE = { fg: [143, 208, 255], bg: [60, 75, 72], contrast: 150, spread: 10 }, name = (text) => ({ ...row(text, 52, 20, text.length * 20), color: BLUE });
+  let now = [], strip = [], areas = 0;
+  const reader = new BoxReader({ async read() { return { lines: now, recogniser: 'main' }; }, async readIn(image, area) { areas++; assert.ok(area.x >= 0 && area.y >= 0 && area.h < 100); return strip; } });
+  const read = async (rows, inStrip = []) => { now = rows; strip = inStrip; const f = await reader.read(picture(20, 700, 160)); return `${f.speaker}: ${f.text}`; };
+  // Nothing is known about names yet.
+  assert.equal(await read([row('It was a dark night in the harbour.', 52, 66, 560)]), ': It was a dark night in the harbour.');
+  assert.equal(areas, 0);
+  assert.equal(await read([name('Hauptmann'), row('So you have come after all.', 52, 66, 460)]), 'Hauptmann: So you have come after all.');
+  assert.equal(await read([name('Mara'), row('I said that I would come.', 52, 66, 440)]), 'Mara: I said that I would come.');
+  assert.equal(await read([row('どこへ行くの？', 52, 66, 190)], [name('ミラ')]), 'ミラ: どこへ行くの？');
+  assert.equal(areas, 1);
+  // Nobody speaks here, and what is found in that strip lies elsewhere or is a single letter.
+  assert.equal(await read([row('The door falls shut behind them.', 52, 66, 540)], [{ ...name('Inn'), x: 160 }]), ': The door falls shut behind them.');
+  assert.equal(await read([row('Then it is quiet again.', 52, 66, 400)], [name('I')]), ': Then it is quiet again.');
+});
+
 test('a row that cannot be read makes the reader look for another script, but not for ever', async () => {
   const asked = [];
   let strange = true;

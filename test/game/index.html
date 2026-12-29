@@ -10,6 +10,9 @@ canvas { position: absolute; inset: 0; }
 .none { color: #fff; text-shadow: 0 0 3px #000, 0 0 5px #000, 2px 2px 2px #000; } .none #name { color: #ffe08a; }
 #next { position: absolute; right: 26px; bottom: 12px; font-size: 20px; visibility: hidden; animation: blink 1s steps(2, jump-none) infinite; } #next.on { visibility: visible; }
 @keyframes blink { 50%, 100% { opacity: 0; } }
+.answer { width: fit-content; padding: 0 .3em; border-radius: 4px; } .arrow .answer, .heart .answer { padding-left: 1.3em; position: relative; }
+.arrow .chosen::before { content: '▶'; position: absolute; left: .1em; font-size: .8em; line-height: 1.7; } .heart .chosen::before { content: ''; position: absolute; left: .3em; top: .42em; width: .62em; height: .62em; background: #e0364a; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+.colour .chosen { color: #ffd63c; } .paper .colour .chosen { color: #b3261e; } .bar .chosen { background: #3c5aaa; } .paper .bar .chosen { background: #cdb27a; }
 #fps { position: absolute; right: 10px; top: 8px; color: #fff9; font: 13px monospace; }
 </style>
 <canvas id="c" width="1280" height="720"></canvas><div id="box"><div id="name"></div><div id="text"></div><div id="next">▼</div></div><div id="fps"></div>
@@ -24,8 +27,8 @@ let frames = 0, last = performance.now(), slow = 0, prev = performance.now();
   if (now - last > 1000) { document.getElementById('fps').textContent = `${frames} fps`; log('fps', { fps: Math.round((frames * 1000) / (now - last)), slow }); frames = 0; slow = 0; last = now; }
   requestAnimationFrame(draw);
 })(performance.now());
-ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, music, arrow, loop, delay, bounds }) => {
-  document.getElementById('box').className = style;
+ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, music, arrow, loop, delay, bounds, choice, tall }) => {
+  document.getElementById('box').className = style; document.getElementById('box').style.height = `${tall}px`;
   const b = document.getElementById('box').getBoundingClientRect();
   log('start', { box: { x: bounds.x + b.x, y: bounds.y + b.y, w: b.width, h: b.height }, scale: devicePixelRatio });
   await wait(1500);
@@ -45,6 +48,15 @@ ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, 
     name.textContent = l.speaker ?? ''; text.textContent = '';
     const chars = [...l.text];
     for (let i = 0; i < chars.length; i += 2) { text.textContent = chars.slice(0, i + 2).join(''); await wait(2000 / speed); }
+    if (l.answers) {
+      // Answers to choose from; the selection moves by itself from one to the next, as if somebody pressed the arrow keys.
+      const list = document.createElement('div'), rows = l.answers.map((t, i) => Object.assign(document.createElement('div'), { className: 'answer', textContent: choice === 'number' ? `${i + 1}. ${t}` : t }));
+      list.className = choice; list.append(...rows); await wait(300);
+      rows[0].classList.add('chosen'); text.append(list); log('line', { text: [l.text, ...l.answers].filter(Boolean).join('\n'), speaker: l.speaker ?? '', answers: l.answers.length });
+      await wait(pause);
+      for (let n = 1; n <= rows.length; n++) { rows[n - 1].classList.remove('chosen'); rows[n % rows.length].classList.add('chosen'); log('select', { n: n % rows.length }); await wait(1400); }
+      continue;
+    }
     log('line', { text: l.text, speaker: l.speaker ?? '' });
     if (arrow) document.getElementById('next').className = 'on';
     await wait(pause + l.text.length * 18);

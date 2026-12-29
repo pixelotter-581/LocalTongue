@@ -174,10 +174,10 @@ export class Translator extends EventEmitter {
 
   /**
    * Translate one line of dialogue. onText receives the growing translation. With corrects, the text is a better
-   * reading of the line before and takes its place in the conversation.
+   * reading of the line before and takes its place in the conversation. Without said, the line does not become part of it.
    * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled.
    */
-  async line({ text, speaker = '', corrects = false, signal, onText }) {
+  async line({ text, speaker = '', corrects = false, said = true, signal, onText }) {
     const started = performance.now();
     const whole = text, bare = unwrap(text), [left, right] = signs(bare, this.target);
     text = bare.text;
@@ -192,7 +192,7 @@ export class Translator extends EventEmitter {
     const hit = this.cache.get(key);
     if (hit && (!speaker || this.names.get(speaker)?.to)) { // the name has to be known as well
       this.#remember(key, hit);
-      this.#addHistory(speaker, to, text, hit);
+      if (said) this.#addHistory(speaker, to, text, hit);
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };
     }
     const { messages, prefix } = this.#script({ text, speaker, to });
@@ -221,8 +221,14 @@ export class Translator extends EventEmitter {
     } else if (firstName) this.#learnName(speaker, name);
     this.#remember(key, out);
     this.#noteUntranslated(text, out);
-    this.#addHistory(speaker, to, text, out);
+    if (said) this.#addHistory(speaker, to, text, out);
     return { text: left + out + right, speaker, name: this.names.get(speaker)?.to ?? speaker, ms: performance.now() - started };
+  }
+
+  /** An answer that the player may choose: translated in the light of the conversation, but nobody has said it yet. */
+  async answer(text, { signal } = {}) {
+    const word = !this.terms.some(([a]) => a === text) && menuWord(text, this.target, this.source);
+    return word || ((await this.line({ text, said: false, signal }))?.text ?? null);
   }
 
   /** Now and then the model translates one of the lines before a second time instead of the new one. */

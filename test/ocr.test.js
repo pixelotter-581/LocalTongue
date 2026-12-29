@@ -14,6 +14,8 @@ test('repairs I and l only where one of them makes no word', () => {
   assert.equal(repair('タブレツト、ベツド、スポーツトレーニング、ドイツトップ'), 'タブレット、ベッド、スポーツトレーニング、ドイツトップ');
   assert.equal(repair('ニ人は入ロで協カした。エ場、タ方、3カ国、ロシア人、友人ハルカ、ビール二本、カニ'), '二人は入口で協力した。工場、夕方、3カ国、ロシア人、友人ハルカ、ビール二本、カニ');
   assert.equal(repair('おお一。わ一い、もう一度、その一'), 'おおー。わ一い、もう一度、その一');
+  assert.equal(repair('塔へ行<'), '塔へ行く');
+  assert.equal(repair('東へ行＜！ <次へ> 金<100'), '東へ行く！ <次へ> 金<100');
   assert.equal(repair('온다!너흰 늦었어,벌써'), '온다! 너흰 늦었어, 벌써');
   assert.equal(repair('Du wirst es genieBen, groBer Held! Es ist heiB.'), 'Du wirst es genießen, großer Held! Es ist heiß.');
   assert.equal(repair('Sold on eBay.'), 'Sold on eBay.');

@@ -278,3 +278,15 @@ test('the main character has no name on the screen, but may be a woman', async (
   await v.line({ text: 'I was so tired.' });
   assert.ok(!zh.asked.at(-1)[0].content.includes('narrator'), 'makes no difference in Chinese');
 });
+
+test('an answer to choose from knows the conversation, but does not become part of it', async () => {
+  const engine = fakeEngine({ 'Mara: What do you want?': '米拉: 你想要什么？', 'I am looking for a boat.': '我在找一艘船。', 'Tom: This way.': '汤姆: 这边走。' });
+  const t = new Translator(engine, { target: 'zh' });
+  await t.line({ text: 'What do you want?', speaker: 'Mara' });
+  assert.equal(await t.answer('I am looking for a boat.'), '我在找一艘船。');
+  assert.match(JSON.stringify(engine.asked.at(-1)), /What do you want/);
+  assert.equal(await t.answer('No'), '否');
+  assert.equal(engine.asked.length, 2, 'the usual words need no model');
+  await t.line({ text: 'This way.', speaker: 'Tom' });
+  assert.doesNotMatch(JSON.stringify(engine.asked.at(-1)), /boat/);
+});

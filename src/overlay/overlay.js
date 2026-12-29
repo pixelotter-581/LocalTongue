@@ -25,6 +25,7 @@ window.lt.on('dialogue', (d, count) => {
   const { width: innerWidth, height: innerHeight } = d.window;
   if (!patch || patch.id !== d.id) {
     clear();
+    stage.classList.toggle('still', d.still); // takes the place of an earlier translation, so nothing fades in
     const bare = Boolean(d.patch) && style === 'blend';
     if (bare) lay(d.patch);
     const root = el('patch');
@@ -85,7 +86,20 @@ window.lt.on('dialogue', (d, count) => {
 window.lt.on('screen', (d, count) => {
   received = count;
   if (!d || d.blocks.length < stage.children.length) clear();
-  for (const b of d?.blocks.slice(stage.children.length) ?? []) {
+  if (d) items(d);
+});
+
+/** Answers to choose from inside the dialogue. still: only the selection has changed, so nothing fades in. */
+window.lt.on('answers', (d, count) => {
+  received = count;
+  if (patch?.id !== d.id) { clear(); patch = { id: d.id }; }
+  stage.classList.toggle('still', d.still);
+  items(d);
+});
+
+/** Texts that each keep to their own place. */
+function items(d) {
+  for (const b of d.blocks.slice(stage.children.length)) {
     const bare = Boolean(b.patch) && d.style === 'blend', c = colours(b.color, d.style, bare);
     if (bare) lay(b.patch);
     const root = el(`patch item${b.lines > 1 ? ' wraps' : ''}`, b.text);
@@ -95,7 +109,7 @@ window.lt.on('screen', (d, count) => {
     const free = (room, edge) => Math.max(0, Math.min(edge, room === null ? edge : room - 0.5 * b.lineHeight));
     const right = free(b.roomRight, d.width - b.x - b.w), more = b.centred ? 2 * Math.min(free(b.roomLeft, b.x), right) : right;
     const width = b.w + 2 * pad + Math.min(more, b.lines > 1 ? b.lineHeight : 0.7 * b.w + 60);
-    Object.assign(root.style, { left: `${Math.max(0, b.x - pad)}px`, top: `${Math.max(0, b.y - pad)}px`, minWidth: `${b.w + 2 * pad}px`, minHeight: `${b.h + 2 * pad}px`, padding: `0 ${pad}px`, boxSizing: 'border-box', color: css(c.fg), textShadow: c.edge ?? '', lineHeight: '1.25', textAlign: b.centred ? 'center' : '', justifyContent: b.centred ? 'center' : '' });
+    Object.assign(root.style, { left: `${Math.max(0, b.x - pad)}px`, top: `${Math.max(0, b.y - pad)}px`, minWidth: `${b.w + 2 * pad}px`, minHeight: `${b.h + 2 * pad}px`, padding: `0 ${pad}px 0 ${pad + (b.indent ?? 0)}px`, boxSizing: 'border-box', color: css(c.fg), textShadow: c.edge ?? '', lineHeight: '1.25', textAlign: b.centred ? 'center' : '', justifyContent: b.centred ? 'center' : '' });
     root.style.setProperty('--plate', css(c.bg, c.alpha)); // see overlay.css
     root.style.setProperty('--trim', b.color?.tight ? '9%' : '0%'); // leaves the border of a button free
     stage.append(root);
@@ -108,7 +122,7 @@ window.lt.on('screen', (d, count) => {
     // A paragraph begins where the original began, even if the translation needs fewer rows. Everything else stands in the middle.
     else if (b.lines > 1) Object.assign(root.style, { alignItems: 'flex-start', paddingTop: `${Math.max(0, pad + b.lineHeight / 2 - 0.625 * parseFloat(root.style.fontSize))}px` });
   }
-});
+}
 
 let timers = [];
 /** A spoken line. { text, original, size (px), background, note } */

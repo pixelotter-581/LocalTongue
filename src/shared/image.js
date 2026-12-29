@@ -124,7 +124,8 @@ function around({ data, width, height }, box, pad) {
   for (let i = 0; i < edge[0].length; i++) {
     spread += Math.abs(edge[0][i] - bg[0]) + Math.abs(edge[1][i] - bg[1]) + Math.abs(edge[2][i] - bg[2]);
   }
-  return { x0, x1, y0, y1, bg, spread: spread / (edge[0].length * 3) };
+  const same = edge[0].reduce((n, _, i) => n + edge.every((v, k) => Math.abs(v[i] - bg[k]) < 30), 0) / edge[0].length;
+  return { x0, x1, y0, y1, bg, same, spread: spread / (edge[0].length * 3) };
 }
 
 /**
@@ -136,6 +137,12 @@ export function textColors(img, box) {
   // If that edge runs over something else, such as the border of a button, go closer to the letters.
   const pads = [Math.max(2, Math.round(box.h * 0.12)), 0, -Math.round(box.h * 0.1)], tries = [around(img, box, pads[0])];
   while (tries.at(-1).spread > EVEN && tries.length < pads.length) tries.push(around(img, box, pads[tries.length]));
+  // A bar behind a selected entry may be hardly larger than the letters. Then that edge lies outside of it, and only further in the colour of the bar appears.
+  if (!(tries.length > 1 && tries.at(-1).spread <= EVEN) && tries[0].spread < 45 && box.w > 1.3 * box.h) {
+    // That far in, the edge runs through some of the letters. The bar is what most of it shows, on all four sides.
+    const bar = [0.1, 0.16, 0.22].map((k) => around(img, box, -Math.round(box.h * k))).find((r) => r.same > 0.6 && r.bg.some((v, k) => Math.abs(v - tries[0].bg[k]) > 35));
+    if (bar) tries.push({ ...bar, spread: Math.min(bar.spread, 11) });
+  }
   const tight = tries.length > 1 && tries.at(-1).spread <= EVEN; // there is no more room around the letters
   const { x0, x1, y0, y1, bg, spread } = tight ? tries.at(-1) : tries[0];
   // Letters: the pixels farthest from the background; take the median of the top 12 percent.
@@ -151,12 +158,23 @@ export function textColors(img, box) {
   px.sort((a, b) => b[0] - a[0]);
   const middle = (list) => [1, 2, 3].map((k) => median(list.map((p) => p[k])));
   let top = px.slice(0, Math.max(6, Math.floor(px.length * 0.12)));
+  // The letters of a thin pixel font cover less than that, and the ground would be taken for their colour.
+  const far = px[Math.floor(px.length * 0.004)]?.[0] ?? 0;
+  if (median(top.map((p) => p[0])) < 36 && far > 72) top = px.filter((p) => p[0] > 0.5 * far);
   // Thin strokes are mostly soft edge, a mixture of letter and background. Where the strongest third lies on the
   // same line from the background colour, only farther out, it is the true colour; else it is something else, such as a light.
   const core = top.slice(0, Math.max(4, Math.floor(top.length / 3)));
   if (alike(bg, middle(top), middle(core))) top = core;
   const fg = middle(top);
   return { bg, fg, tight, spread: Math.round(spread), contrast: Math.round(top.length ? median(top.map((p) => p[0])) / 3 : 0) };
+}
+
+/** Share of the pixels in this box that have about this colour. Quick, to notice that a row has taken on another look. */
+export function share({ data, width, height }, { x, y, w, h }, [r, g, b]) {
+  const x0 = Math.max(0, Math.round(x)), x1 = Math.min(width, Math.round(x + w)), y0 = Math.max(0, Math.round(y)), y1 = Math.min(height, Math.round(y + h));
+  let n = 0, all = 0;
+  for (let j = y0; j < y1; j += 2) for (let i = (j * width + x0) * 4, end = (j * width + x1) * 4; i < end; i += 8, all++) if (Math.abs(data[i] - r) < 40 && Math.abs(data[i + 1] - g) < 40 && Math.abs(data[i + 2] - b) < 40) n++;
+  return all ? n / all : 0;
 }
 
 const TALL = /[\p{Lu}\p{Nd}bdfhkltбёйф!?|/([]/u, DEEP = /[gjpqyQçşрудцщф()[\]|]/u, HAN = /\p{Script=Han}/u, KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/u, HANGUL = /\p{Script=Hangul}/u;
