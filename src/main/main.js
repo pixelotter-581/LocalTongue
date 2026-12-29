@@ -8,8 +8,8 @@ import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
 import { Conversation } from './conversation.js';
-import { Front } from './front.js';
-import { normalSpeed } from './speed.js';
+import { Front, numberOf } from './front.js';
+import { normalSpeed, windowAt } from './system.js';
 import { inventedSpeech, soundsOnly, speakingTime } from '../shared/segmenter.js';
 import { Tongue } from '../shared/tongue.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
@@ -55,6 +55,7 @@ const say = (key, values) => t(uiLanguage(), key, values);
 const problem = (where, message) => { try { appendFileSync(path.join(HOME, 'problems.log'), `${new Date().toISOString()} ${where}: ${message}\n`); } catch { /* nothing else to do */ } };
 /** Shown in the window, unless we have ended it ourselves. */
 const failed = (e) => { if (!e.quiet) update({ error: String(e.message ?? e) }); };
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const timing = (name, data) => { if (process.env.LOCALTONGUE_TRACE) appendFileSync(process.env.LOCALTONGUE_TRACE, `${JSON.stringify({ at: Date.now(), name, ...data })}\n`); };
 
 // ---------------------------------------------------------------- engines
@@ -135,13 +136,16 @@ async function onText(event) {
   current?.stop.abort();
   const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now(), before };
   current = me;
-  if (!await fromTheGame(event)) {
+  let from = await origin(event);
+  if (from === 'elsewhere') {
     timing('elsewhere', { text: event.text });
     if (current === me) dialogueOverlay.send('dialogue', null);
-    // Should that be a mistake, it is put right as soon as the game is in front.
-    do await new Promise((resolve) => setTimeout(resolve, 1500)); while (current === me && !await fromTheGame(event));
+    // Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later.
+    while (current === me && from === 'elsewhere') { await pause(3000); from = await origin(event, true); if (from !== 'elsewhere') await pause(1000); }
   }
   if (current !== me) return;
+  // Whoever has just come back to the game may have left the text of the browser here. By then it is gone.
+  if (from === 'game') setTimeout(() => { if (current === me) front.learn(event); }, 1000);
   noteSource(event.text);
   const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } me.text = text; drawDialogue(me, text, name); };
   try {
@@ -285,6 +289,13 @@ async function frameText() {
   usualName = steadied();
   openGame(front.name);
   setWatching(true);
+  // The one in front of all others may be a clock or a notification. Windows knows on which window the frame lies.
+  const here = front, d = display.bounds, under = await windowAt(screen.dipToScreenPoint({ x: Math.round(d.x + (area.x + area.w / 2) * d.width), y: Math.round(d.y + (area.y + area.h / 2) * d.height) }));
+  const game = windows.find((w) => numberOf(w) === under);
+  if (front !== here || !game) return;
+  framed = null;
+  itIs(game);
+  front.where(windows);
 }
 
 function setWatching(on) {
@@ -313,29 +324,49 @@ async function openWindows() {
   return all && all.map((s) => ({ id: s.id, name: s.name.replace(/\s+/g, ' ').trim().slice(0, 80) })).filter(({ name }) => name && !NO_GAME.test(name));
 }
 
-let front = new Front(), framed = null, lookedAt = 0;
+let front = new Front(), framed = null, lookedAt = 0, standing = { key: '' };
+
+/** Another window than the one that was in front has turned out to be the game. */
+function itIs(game) {
+  if (state.game && state.game === front.name && game.id !== front.id) { front.is(game); renameGame(game.name); }
+}
+
+/** The number of the window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
+function windowUnder(event, windows, again) {
+  const at = windows.findIndex((w) => w.id === front.id), key = windows.slice(0, at < 0 ? 3 : at).map((w) => w.id).join();
+  if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) {
+    const { o, place } = frame(event), b = place(event.box), began = performance.now();
+    standing = { key, at: began, answer: windowAt(screen.dipToScreenPoint({ x: Math.round(o.x + b.x + b.w / 2), y: Math.round(o.y + b.y + b.h / 2) })) };
+    standing.answer.then((under) => timing('under', { under, ms: Math.round(performance.now() - began) }));
+  }
+  return standing.answer;
+}
 
 /** The same, but if the game is missing, Windows is asked again: windows that do not answer within 50 ms are left out, and so may a game be while it loads. */
 async function windowsAndGame() {
   for (let tries = 1; ; tries++) {
     const windows = await openWindows();
     if (tries === 3 || !windows || !front.name || windows.some((w) => w.id === front.id || w.name === front.name)) return windows;
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await pause(200);
   }
 }
 
-/** Or does another window lie over it? The list of windows is asked for only if the text looks different from the game's. */
-async function fromTheGame(text) {
-  if (front.usual(text)) {
+/** Does this text belong to the game, or to another window that lies over it? Windows is asked only if it looks different from the game's. */
+async function origin(event, again = false) {
+  if (front.usual(event)) {
     // Now and then all the same, to know which windows are behind the game.
     if (performance.now() - lookedAt > 30_000) lookAround();
-    return true;
+    return 'game';
   }
   lookedAt = performance.now();
-  const where = front.where(await windowsAndGame());
-  if (where === 'game') front.learn(text);
-  // With a second display, the browser is probably there and covers nothing.
-  return where !== 'elsewhere' || screen.getAllDisplays().length > 1;
+  const windows = await windowsAndGame();
+  let where = front.where(windows), under = null;
+  if (windows && front.id !== null && windows[0]?.id !== front.id) {
+    under = await windowUnder(event, windows, again);
+    if (under) where = front.where(windows, under);
+  }
+  // If Windows has not said it: with a second display, the browser is probably there and covers nothing.
+  return where === 'elsewhere' && !under && screen.getAllDisplays().length > 1 ? 'unsure' : where;
 }
 
 async function lookAround() {
@@ -346,7 +377,7 @@ async function lookAround() {
   if (framed && lookedAt - framed.at > 12_000) {
     const game = framed.windows.find((w) => windows.some((o) => o.id === w.id));
     framed = null;
-    if (state.game && state.game === front.name && game && game.id !== front.id) { front.is(game); renameGame(game.name); }
+    if (game) itIs(game);
   }
   front.where(windows);
 }

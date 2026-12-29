@@ -41,6 +41,24 @@ test('a window that has just been opened gets the benefit of the doubt', () => {
   assert.equal(f.where(open(9, 1, 2, 3)), 'elsewhere');
 });
 
+test('Windows says on which window the text stands', () => {
+  const f = playing();
+  assert.equal(f.where(open(2, 1, 3), '1'), 'game'); // the browser is beside the game, not over it
+  assert.equal(f.where(open(9, 1, 2, 3), '9'), 'elsewhere'); // just opened, and over the game
+  assert.equal(f.where(open(9, 1, 2, 3)), 'elsewhere'); // and known from now on
+  assert.equal(f.where(open(8, 1, 2, 3), '1'), 'game');
+  assert.equal(f.where(open(8, 1, 2, 3)), 'game');
+  assert.equal(f.where(open(8, 1, 2, 3), '555'), 'game'); // a window without a title, or one of our own: that says nothing
+  assert.equal(f.where(open(2, 1, 3), '555'), 'elsewhere');
+});
+
+test('the game is minimised, and there is a window that was never seen before', () => {
+  const f = playing();
+  assert.equal(f.where(open(8, 2, 3)), 'unsure');
+  assert.equal(f.where(open(8, 2, 3), '2'), 'elsewhere');
+  assert.equal(f.where([win(78, 'My Game: Second Edition'), ...open(2, 3)], '78'), 'unsure'); // may be the game under another title
+});
+
 test('a title that changes makes no difference', () => {
   const f = playing();
   assert.equal(f.where([win(1, 'My Game - Chapter 2'), ...open(2)]), 'game');
