@@ -3,6 +3,7 @@
 //
 // One row per meaning, the languages in the order below, separated by " / ". The first spelling of a language is
 // the one that is shown; the others, after "|", are only recognised. A spelling with two meanings is left to the model.
+// The entries from "Q.Save" on largely follow Ren'Py's own translations of its standard screens, see THIRD-PARTY-NOTICES.md.
 const ORDER = ['en', 'zh', 'zh-TW', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'ru', 'it', 'pl'];
 const TABLE = `
 New Game|Start New Game|Start a New Game / 新游戏|开始新游戏|新的游戏 / 新遊戲|開始新遊戲 / はじめから|最初から|初めから|ニューゲーム|最初から始める|新しいゲーム / 새 게임|새로운 게임|처음부터|새로 시작 / Neues Spiel|Neues Spiel starten / Nouvelle partie|Nouveau jeu / Nueva partida|Nuevo juego / Novo jogo / Новая игра / Nuova partita|Nuovo gioco / Nowa gra
@@ -11,9 +12,9 @@ Start|Start Game|Play|Play Game / 开始|开始游戏 / 開始|開始遊戲 / �
 Load|Load Game / 载入|读取|加载|读档|读取进度|读取存档|载入游戏|加载游戏 / 載入|讀取|讀檔|讀取進度|載入遊戲 / ロード|ロードする / 불러오기|로드 / Laden|Spiel laden / Charger|Charger une partie|Charger la partie / Cargar|Cargar partida / Carregar|Carregar jogo / Загрузить|Загрузить игру / Carica|Carica partita / Wczytaj|Wczytaj grę|Załaduj
 Save|Save Game / 保存|存档|保存游戏|保存进度 / 儲存|存檔|儲存遊戲|儲存進度 / セーブ|セーブする|保存 / 저장|저장하기|세이브 / Speichern|Spiel speichern / Sauvegarder|Enregistrer|Sauvegarder la partie / Guardar|Guardar partida / Salvar|Salvar jogo|Guardar / Сохранить|Сохранить игру / Salva|Salva partita / Zapisz|Zapisz grę
 Save and Quit|Save & Quit|Save and Exit|Save & Exit / 保存并退出|存档并退出 / 儲存並離開|存檔並離開 / セーブして終了|保存して終了 / 저장하고 종료|저장 후 종료 / Speichern und beenden / Sauvegarder et quitter / Guardar y salir / Salvar e sair / Сохранить и выйти / Salva ed esci / Zapisz i wyjdź
-Quick Save|Quicksave / 快速存档|快速保存 / 快速存檔|快速儲存 / クイックセーブ / 빠른 저장|퀵 세이브 / Schnellspeichern / Sauvegarde rapide / Guardado rápido / Salvamento rápido / Быстрое сохранение / Salvataggio rapido / Szybki zapis
+Quick Save|Quicksave|Quick Saves / 快速存档|快速保存 / 快速存檔|快速儲存 / クイックセーブ / 빠른 저장|퀵 세이브 / Schnellspeichern|Schnellspeicherstände / Sauvegarde rapide|Sauvegardes rapides / Guardado rápido / Salvamento rápido / Быстрое сохранение|Быстрые сохранения / Salvataggio rapido|Salvataggi rapidi / Szybki zapis
 Quick Load|Quickload / 快速读取|快速读档 / 快速讀取|快速讀檔 / クイックロード / 빠른 불러오기|퀵 로드 / Schnellladen / Chargement rapide / Carga rápida / Carregamento rápido / Быстрая загрузка / Caricamento rapido / Szybkie wczytywanie
-Settings / 设置|设定 / 設定 / 設定|コンフィグ|環境設定 / 설정|환경 설정 / Einstellungen / Paramètres|Réglages / Ajustes|Configuración / Configurações|Definições / Настройки / Impostazioni / Ustawienia
+Settings|Preferences|Prefs|Config / 设置|设定 / 設定 / 設定|コンフィグ|環境設定 / 설정|환경 설정 / Einstellungen / Paramètres|Réglages|Préférences|Préf. / Ajustes|Configuración / Configurações|Definições / Настройки / Impostazioni / Ustawienia|Preferencje
 Options / 选项 / 選項 / オプション / 옵션 / Optionen / Options / Opciones / Opções / Опции / Opzioni / Opcje
 Quit|Exit / 退出 / 離開|退出 / 終了|やめる / 종료|나가기|끝내기 / Beenden|Verlassen / Quitter / Salir / Sair / Выход|Выйти / Esci / Wyjdź|Wyjście|Zakończ
 Quit Game|Exit Game|Leave Game / 退出游戏|结束游戏|离开游戏 / 離開遊戲|結束遊戲|退出遊戲 / ゲームを終了|ゲーム終了|ゲームを終了する|ゲームをやめる / 게임 종료|게임 종료하기|게임 끝내기 / Spiel beenden|Spiel verlassen / Quitter le jeu / Salir del juego / Sair do jogo / Выйти из игры|Выход из игры / Esci dal gioco / Wyjdź z gry|Zakończ grę
@@ -26,7 +27,7 @@ Yes / 是|是的 / 是 / はい / 예|네 / Ja / Oui / Sí / Sim / Да / Sì / 
 No / 否 / 否 / いいえ / 아니요|아니오 / Nein / Non / No / Não / Нет / No / Nie
 Confirm / 确定|确认 / 確定|確認 / 決定 / 확인|결정 / Bestätigen / Confirmer|Valider / Confirmar|Aceptar / Confirmar / Подтвердить / Conferma / Potwierdź|Zatwierdź
 Cancel / 取消 / 取消 / キャンセル|取り消し / 취소 / Abbrechen / Annuler / Cancelar / Cancelar / Отмена|Отменить / Annulla / Anuluj
-Back / 返回 / 返回 / 戻る|もどる / 뒤로|돌아가기|뒤로 가기 / Zurück / Retour / Volver|Atrás / Voltar / Назад / Indietro / Wstecz|Wróć|Powrót
+Back|Return / 返回 / 返回 / 戻る|もどる / 뒤로|돌아가기|뒤로 가기 / Zurück / Retour / Volver|Atrás / Voltar / Назад / Indietro / Wstecz|Wróć|Powrót
 Next / 下一步 / 下一步 / 次へ|つぎへ / 다음 / Weiter / Suivant / Siguiente / Próximo|Avançar / Далее / Avanti / Dalej
 Close / 关闭 / 關閉 / 閉じる|とじる / 닫기 / Schließen / Fermer / Cerrar / Fechar / Закрыть / Chiudi / Zamknij
 Apply / 应用 / 套用 / 適用|適用する / 적용 / Anwenden|Übernehmen / Appliquer / Aplicar / Aplicar / Применить / Applica / Zastosuj
@@ -34,9 +35,9 @@ Delete / 删除 / 刪除 / 削除|削除する / 삭제 / Löschen / Supprimer|E
 Default|Defaults / 默认 / 預設 / デフォルト|初期設定 / 기본값 / Standard / Par défaut / Predeterminado|Por defecto / Padrão / По умолчанию / Predefinito / Domyślne
 Retry|Try Again / 重试|再试一次 / 重試|再試一次 / リトライ|やり直す|もう一度|再挑戦 / 다시 시도|재시도|재도전 / Erneut versuchen|Nochmal versuchen / Réessayer / Reintentar / Tentar novamente / Повторить|Попробовать снова / Riprova / Spróbuj ponownie
 Restart / 重新开始 / 重新開始 / リスタート|最初からやり直す / 다시 시작|재시작|다시 시작하기 / Neu starten|Neustart / Recommencer / Reiniciar / Reiniciar|Recomeçar / Начать заново / Ricomincia|Riavvia / Zacznij od nowa
-Skip / 跳过 / 跳過|略過 / スキップ|とばす / 건너뛰기|스킵 / Überspringen / Passer / Omitir / Pular / Пропустить / Salta / Pomiń
-Auto / 自动 / 自動 / オート / 자동|오토 / Auto / Auto / Auto / Auto / Авто / Auto / Auto
-Log|Backlog / 历史记录|对话记录 / 歷史記錄|對話記錄 / ログ|バックログ|履歴 / 대화 기록|로그 / Verlauf / Historique / Historial / Histórico / Журнал / Cronologia / Dziennik
+Skip / 跳过|快进 / 跳過|略過 / スキップ|とばす / 건너뛰기|스킵 / Überspringen|Vorspulen / Passer|Avance rapide / Omitir / Pular / Пропустить / Salta / Pomiń
+Auto / 自动 / 自動 / オート / 자동|오토|자동진행 / Auto / Auto / Auto / Auto / Авто / Auto / Auto
+Log|Backlog|History|Message Log / 历史记录|对话记录|历史 / 歷史記錄|對話記錄|歷史 / ログ|バックログ|履歴|ヒストリー / 대화 기록|로그|대사록 / Verlauf|Dialogverlauf / Historique / Historial / Histórico / Журнал / Cronologia / Dziennik
 Loading|Now Loading / 加载中|载入中|读取中 / 載入中|讀取中 / ロード中|読み込み中 / 불러오는 중|로딩 중 / Wird geladen|Lädt / Chargement / Cargando / Carregando / Загрузка / Caricamento / Wczytywanie|Ładowanie
 Press any key / 按任意键 / 按任意鍵 / 何かキーを押してください|任意のキーを押してください|キーを押してください / 아무 키나 누르세요|아무 키나 눌러 주세요 / Beliebige Taste drücken|Drücke eine beliebige Taste / Appuyez sur une touche|Appuyez sur n'importe quelle touche / Pulsa cualquier tecla|Presiona cualquier tecla / Pressione qualquer tecla / Нажмите любую клавишу / Premi un tasto qualsiasi / Naciśnij dowolny klawisz
 Press any button / 按任意按钮 / 按任意按鈕 / 何かボタンを押してください|ボタンを押してください / 아무 버튼이나 누르세요 / Beliebigen Knopf drücken / Appuyez sur un bouton / Pulsa cualquier botón / Pressione qualquer botão / Нажмите любую кнопку / Premi un pulsante qualsiasi / Naciśnij dowolny przycisk
@@ -94,25 +95,70 @@ Controls / 操作|控制 / 操作|控制 / 操作方法|操作|操作説明|操�
 Subtitles / 字幕 / 字幕 / 字幕 / 자막 / Untertitel / Sous-titres / Subtítulos / Legendas / Субтитры / Sottotitoli / Napisy
 On / 开|开启 / 開|開啟 / オン / 켜기|켬|켜짐 / Ein|An / Activé / Activado / Ligado|Ativado / Вкл. / Attivato|Attivo / Włączone|Wł.
 Off / 关 / 關 / オフ / 끄기|끔|꺼짐 / Aus / Désactivé / Desactivado / Desligado|Desativado / Выкл. / Disattivato|Disattivo / Wyłączone|Wył.
+Q.Save / 快存 / 快存|Q.儲存 / Q.セーブ / Q.저장|Q.저장하기 / S.Speichern / Sauv. rapide / Guardar R. / Salvar R. / Б.Сохр / Salv. rapido / S.Zapis
+Q.Load / 快读 / 快讀|Q.讀取 / Q.ロード / Q.불러오기 / S.Laden / Charg. rapide|Chargement R. / Cargar R. / Carregar R. / Б.Загр / Caric. rapido|Carica R. / S.Wczytaj
+Automatic Saves|Autosaves|Autosave|Auto Save / 自动存档 / 自動存檔|自動儲存 / オートセーブ / 자동 저장|자동 세이브 / Automatische Speicherstände|Automatisches Speichern / Sauvegardes automatiques|Sauvegarde automatique / Guardado automático / Salvamento automático / Автосохранения|Автосохранение / Salvataggi automatici|Salvataggio automatico / Automatyczny zapis|Autozapis
+Empty Slot / 空存档位 / 空槽|空的欄位 / 空のスロット / 빈 슬롯 / Leerer Speicherplatz / Emplacement vide / Ranura vacía / Espaço vazio / Пустой слот / Spazio vuoto / Puste miejsce
+About / 关于 / 關於 / バージョン情報 / 버전 정보 / Über / À propos / Acerca de / Sobre / Об игре / Informazioni / Informacje
+Display / 显示 / 顯示 / ディスプレイ / 화면 모드 / Anzeige / Affichage / Pantalla / Tela / Режим экрана / Schermo / Wyświetlanie
+Window|Windowed / 窗口|窗口化|窗口模式 / 視窗|視窗化|視窗模式 / ウィンドウ|ウィンドウモード / 창 화면|창 모드 / Fenster|Fenstermodus / Fenêtre|Fenêtré / Ventana|Modo ventana / Janela|Modo janela / Оконный|В окне / Finestra|In finestra / Okno|W oknie
+Unseen Text|Unread Text / 未读文本 / 未讀文字 / 未読テキスト|未読スキップ / 읽지 않은 지문 / Ungesehener Text / Texte non lu / Texto no visto / Texto não visto / Непрочитанный текст|Непрочитанного / Testo non letto / Tekst niewidziany|Tekst niewidoczny
+After Choices / 选项后继续 / 選擇後 / 選択肢後 / 선택지 이후 / Nach Entscheidungen / Après les choix / Después de decisiones / Após as escolhas / После выборов / Dopo le scelte / Tekst po wyborze
+Transitions / 转场|忽略转场 / 轉場|過渡 / トランジション|画面効果 / 화면 전환 효과 / Übergänge / Transitions / Transiciones / Transições / Переходы|Переходов / Transizioni / Przejścia
+Text Speed|Message Speed / 文字速度 / 文字顯示速度|文字速度 / 文字表示速度|メッセージ速度|テキスト速度|文字速度 / 텍스트 속도 / Textgeschwindigkeit / Vitesse du texte / Velocidad de texto|Velocidad del texto / Velocidade do texto / Скорость текста / Velocità del testo / Szybkość tekstu
+Auto-Forward Time|Auto Speed / 自动前进时间|自动播放速度 / 自動前進時間|自動播放速度 / オート待ち時間|オート速度|オートモード速度 / 자동 진행 시간 / Automatischer Vorlauf / Avance automatique / Tiempo de avance automático / Tempo de avanço automático / Скорость авточтения / Ritmo di avanzamento automatico / Czas automatycznego przewijania
+Master Volume / 主音量 / 主音量 / 全体音量|マスター音量|マスターボリューム / 전체 음량|마스터 볼륨 / Gesamtlautstärke / Volume principal|Volume général / Volumen general|Volumen principal / Volume geral / Общая громкость / Volume generale / Głośność ogólna|Głośność główna
+Music Volume|BGM Volume / 音乐音量 / 音樂音量 / 音楽の音量|BGM音量 / 배경음 음량|배경음악 음량 / Musiklautstärke / Volume de la musique / Volumen de música|Volumen música / Volume da música / Громкость музыки / Volume della musica / Głośność muzyki
+Sound Volume|SE Volume|SFX Volume|Sound Effects Volume / 音效音量 / 音效音量 / 効果音の音量|SE音量|効果音音量 / 효과음 음량 / Geräuschlautstärke|Effektlautstärke / Volume des sons|Volume des effets / Volumen de sonido|Volumen sonido|Volumen de efectos / Volume dos sons|Volume dos efeitos / Громкость звуков|Громкость эффектов / Volume dei suoni|Volume degli effetti / Głośność dźwięku|Głośność efektów
+Voice Volume / 语音音量 / 語音音量 / ボイスの音量|ボイス音量 / 음성 음량 / Sprachlautstärke / Volume des voix / Volumen de voz|Volumen voz / Volume das vozes / Громкость голоса|Громкость голосов / Volume della voce|Volume delle voci / Głośność głosu
+Mute All / 全部静音 / 全部靜音 / 全てミュート|すべてミュート / 모두 음소거|모든 소리 끄기 / Alles stumm|Alles stummschalten / Tout couper|Couper tous les sons / Silenciar todo / Silenciar tudo / Без звука|Отключить все звуки / Silenzia tutto|Disattiva audio / Wycisz wszystko
+Keyboard / 键盘 / 鍵盤 / キーボード / 키보드 / Tastatur / Clavier / Teclado / Teclado / Клавиатура / Tastiera / Klawiatura
+Mouse / 鼠标 / 滑鼠 / マウス / 마우스 / Maus / Souris / Ratón / Mouse / Мышь / Mouse / Mysz|Myszka
+Gamepad|Controller / 手柄 / 遊戲手把|手把|控制器 / ゲームパッド|コントローラー / 게임패드|컨트롤러 / Gamepad / Manette / Mando|Control / Controle / Геймпад|Контроллер / Gamepad / Gamepad|Kontroler
+`;
+
+// Speakers without a name of their own. The model takes a lone "Me" for "to me".
+const SPEAKERS = `
+Me|I|Myself / 我 / 我 / 私|僕|俺|自分|わたし|あたし|ぼく|おれ|ボク|オレ|ワタシ / 나|저 / Ich / Moi|Je / Yo / Eu / Я / Io / Ja
+You / 你|您 / 你|您 / あなた|君|きみ|キミ|お前 / 너|당신 / Du|Sie / Toi|Vous / Tú / Você / Ты|Вы / Tu / Ty
+Everyone|Everybody|All / 大家|众人|全员|所有人 / 大家|眾人|全員|所有人 / 全員|みんな|皆|一同 / 모두|전원 / Alle / Tous|Tout le monde / Todos / Todos|Todo mundo / Все / Tutti / Wszyscy
 `;
 
 const OTHER_SCRIPT = new Set(['', 'auto', 'zh', 'zh-TW', 'ja', 'ko', 'ru', 'uk', 'ar', 'th']); // or not known
 
 const keyOf = (s) => s.normalize('NFKC').toLowerCase().replace(/[\s'’‘"“”・·.]+/gu, '');
-const ROWS = TABLE.trim().split('\n').map((row) => row.split(' / ').map((spellings) => spellings.split('|')));
-const FOUND = new Map(); // spelling → { row, languages }, or null if it has two meanings
-ROWS.forEach((row, n) => row.forEach((spellings, i) => spellings.forEach((s) => {
-  const key = keyOf(s), known = FOUND.get(key);
-  if (known === undefined) FOUND.set(key, { row: n, languages: [ORDER[i]] });
-  else if (known?.row === n) known.languages.push(ORDER[i]);
-  else FOUND.set(key, null);
-})));
+function lookUp(table) {
+  const ROWS = table.trim().split('\n').map((row) => row.split(' / ').map((spellings) => spellings.split('|')));
+  const FOUND = new Map(); // spelling → { row, languages }, or null if it has two meanings
+  ROWS.forEach((row, n) => row.forEach((spellings, i) => spellings.forEach((s) => {
+    const key = keyOf(s), known = FOUND.get(key);
+    if (known === undefined) FOUND.set(key, { row: n, languages: [ORDER[i]] });
+    else if (known?.row === n) known.languages.push(ORDER[i]);
+    else FOUND.set(key, null);
+  })));
+  return { ORDER, ROWS, FOUND };
+}
+const { ROWS, FOUND } = lookUp(TABLE), WHO = lookUp(SPEAKERS);
+
+// The list of languages is often the first thing a game shows. JavaScript knows their names, in their own spelling and in that of all others.
+const TONGUES = 'en fr de es es-419 it pt pt-BR pl ru uk cs sk hu ro bg hr sr el tr nl sv da nb no fi ar he fa hi th vi id ms ja ko zh zh-Hans zh-Hant'.split(' ');
+const ALSO = { 'Español (Latinoamérica)': 'es-419', 'Español - Latinoamérica': 'es-419', 'Español (España)': 'es', 'Español - España': 'es', 'Português do Brasil': 'pt-BR', 'Português - Brasil': 'pt-BR', 'Português Brasileiro': 'pt-BR', 'Português (Portugal)': 'pt', 'Português - Portugal': 'pt', 'Bahasa Indonesia': 'id', 'Bahasa Melayu': 'ms', Česky: 'cs' };
+const tongue = (code, into) => new Intl.DisplayNames([{ zh: 'zh-Hans', 'zh-TW': 'zh-Hant' }[into] ?? into], { type: 'language' }).of(code);
+let OWN = null; // spelling → code, worked out when it is needed for the first time
+
+function languageName(word, target) {
+  OWN ??= new Map([...TONGUES.map((code) => [tongue(code, code === 'zh' ? 'zh-Hans' : code), code]), ...Object.entries(ALSO)].map(([name, code]) => [keyOf(name), code]));
+  const code = OWN.get(keyOf(word)), name = code && tongue(code, target);
+  return name ? name[0].toLocaleUpperCase(target) + name.slice(1) : '';
+}
 
 /**
  * The usual word for a menu entry in the target language, or '' if the model has to translate it.
  * source is the language of the game, if it is known.
  */
 export function menuWord(text, target, source = '') {
+  const language = languageName(text, target);
+  if (language) return text === text.toUpperCase() && text !== text.toLowerCase() ? language.toLocaleUpperCase(target) : language;
   const column = ORDER.indexOf(target);
   if (column < 0) return '';
   const [, word, tail] = text.trim().match(/^(.*?)([\s.…:：!！?？]*)$/su);
@@ -128,4 +174,14 @@ export function menuWord(text, target, source = '') {
   return (capitals ? out.toLocaleUpperCase(target) : out) + (tail && !out.endsWith('.') ? tail.trimEnd() : '');
 }
 
-export const menuTable = { ORDER, ROWS, FOUND };
+/** The same for a speaker who is only called "me", "you" or "everyone". "Io" and "Ty" are names, unless the game is Italian or Polish. */
+export function speakerWord(name, target, source = '') {
+  const column = ORDER.indexOf(target), found = WHO.FOUND.get(keyOf(name));
+  if (column < 0 || !found || (/^\p{Script=Latin}/u.test(name) && !found.languages.includes(OTHER_SCRIPT.has(source) ? 'en' : source))) return '';
+  return WHO.ROWS[found.row][column][0];
+}
+
+/** "Me" and "You" in front of a line are both the player's own character. */
+export function isPlayer(name, source = '') { return Boolean(speakerWord(name, 'en', source)) && WHO.FOUND.get(keyOf(name)).row < 2; }
+
+export const menuTable = { ORDER, ROWS, FOUND }, speakerTable = WHO;

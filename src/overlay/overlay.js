@@ -2,37 +2,56 @@
 // so the program keeps reading the original text underneath.
 import { colours, fitSize, readingTime } from './fit.js';
 
-const stage = document.getElementById('stage'), subs = document.getElementById('subtitles');
+const stage = document.getElementById('stage'), backs = document.getElementById('backs'), subs = document.getElementById('subtitles');
 const css = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`;
 const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 let patch = null;
+const clear = () => { stage.replaceChildren(); backs.replaceChildren(); };
+function lay({ x, y, w, h, width, height, data }) {
+  const c = document.createElement('canvas');
+  Object.assign(c, { width, height });
+  c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+  Object.assign(c.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+  backs.append(c);
+}
 let received = 0; // number of the newest message, so that the program knows what this window has seen
 
 /** One dialogue box. All measures arrive in this window's own pixels. */
 window.lt.on('dialogue', (d, count) => {
   received = count;
-  if (!d) { stage.replaceChildren(); patch = null; return; }
+  if (!d) { clear(); patch = null; return; }
   const { box, nameBox, limit, lineHeight, type, style, size, lang, rtl } = d;
   // Just after a move this window still reports its old size, so the program sends the new one.
   const { width: innerWidth, height: innerHeight } = d.window;
   if (!patch || patch.id !== d.id) {
-    stage.replaceChildren();
+    clear();
+    const bare = Boolean(d.patch) && style === 'blend';
+    if (bare) lay(d.patch);
     const root = el('patch');
     const name = el('name'), text = el('text');
     root.append(name, text);
     stage.append(root);
-    patch = { id: d.id, root, name, text, font: 0 };
+    patch = { id: d.id, root, name, text, font: 0, bare };
   }
   const { root, name, text } = patch;
-  const c = colours(d.color, style);
+  const c = colours(d.color, style, patch.bare);
   root.lang = lang;
   root.dir = rtl ? 'rtl' : 'ltr';
   root.style.background = css(c.bg, c.alpha);
   root.style.color = css(c.fg);
+  root.style.textShadow = c.edge ?? '';
   text.textContent = d.text;
   const showName = Boolean(d.name && nameBox);
   name.style.display = showName ? '' : 'none';
-  if (showName) { name.textContent = d.name; name.style.color = css(c.plate ? [255, 214, 120] : colours(d.nameColor, style).fg); }
+  // Many games set the name in larger or smaller type, or in a colour of its own. Where they do neither, it is bold.
+  const scale = !showName || Math.abs(d.nameType - 1) < 0.13 ? 1 : Math.min(1.5, Math.max(0.8, d.nameType));
+  if (showName) { name.textContent = d.name; name.style.fontSize = `${scale}em`; name.style.fontWeight = scale > 1 ? 500 : ''; name.style.color = css(c.plate ? [255, 214, 120] : colours(d.nameColor, style, patch.bare).fg); }
+
+  // The text stands as far in from the name as in the game. Less than about half a letter is no indentation, only the empty
+  // space some letters begin with: 「 or ア start further in than 店 on the same edge.
+  const shift = showName ? box.x - nameBox.x : 0, indent = Math.abs(shift) > 0.6 * type && Math.abs(shift) < 3 * lineHeight ? shift : 0;
+  text.style.marginInlineStart = `${Math.max(0, indent)}px`;
+  name.style.marginInlineStart = `${Math.max(0, -indent)}px`;
 
   const padX = Math.max(6, lineHeight * 0.3), padY = Math.max(3, lineHeight * 0.14);
   const inset = lineHeight * 0.2; // the boxes found reach this far beyond the letters
@@ -53,7 +72,7 @@ window.lt.on('dialogue', (d, count) => {
   const start = patch.font ? Math.min(patch.font, base) : base;
   root.style.minHeight = '0';
   // As much space between name and text as in the game, unless the text needs it.
-  const apart = showName ? box.y + lineHeight / 2 - nameBox.y - nameBox.h / 2 - 1.32 * start : 0;
+  const apart = showName ? box.y + lineHeight / 2 - nameBox.y - nameBox.h / 2 - 0.66 * (1 + scale) * start : 0;
   name.style.marginBottom = `${Math.max(0, Math.min(0.6 * start, apart))}px`;
   if (measure(start) > bottom - top) name.style.marginBottom = '0';
   patch.font = fitSize(start, Math.min(11, start), bottom - top, measure);
@@ -65,9 +84,10 @@ window.lt.on('dialogue', (d, count) => {
 /** A whole screen at once. The list grows while the translations come in; what is already there stays untouched. */
 window.lt.on('screen', (d, count) => {
   received = count;
-  if (!d || d.blocks.length < stage.children.length) stage.replaceChildren();
+  if (!d || d.blocks.length < stage.children.length) clear();
   for (const b of d?.blocks.slice(stage.children.length) ?? []) {
-    const c = colours(b.color, d.style);
+    const bare = Boolean(b.patch) && d.style === 'blend', c = colours(b.color, d.style, bare);
+    if (bare) lay(b.patch);
     const root = el(`patch item${b.lines > 1 ? ' wraps' : ''}`, b.text);
     root.lang = d.lang;
     const pad = b.color?.tight ? 0 : Math.max(3, b.lineHeight * 0.16);
@@ -75,7 +95,7 @@ window.lt.on('screen', (d, count) => {
     const free = (room, edge) => Math.max(0, Math.min(edge, room === null ? edge : room - 0.5 * b.lineHeight));
     const right = free(b.roomRight, d.width - b.x - b.w), more = b.centred ? 2 * Math.min(free(b.roomLeft, b.x), right) : right;
     const width = b.w + 2 * pad + Math.min(more, b.lines > 1 ? b.lineHeight : 0.7 * b.w + 60);
-    Object.assign(root.style, { left: `${Math.max(0, b.x - pad)}px`, top: `${Math.max(0, b.y - pad)}px`, minWidth: `${b.w + 2 * pad}px`, minHeight: `${b.h + 2 * pad}px`, padding: `0 ${pad}px`, boxSizing: 'border-box', color: css(c.fg), lineHeight: '1.25', textAlign: b.centred ? 'center' : '', justifyContent: b.centred ? 'center' : '' });
+    Object.assign(root.style, { left: `${Math.max(0, b.x - pad)}px`, top: `${Math.max(0, b.y - pad)}px`, minWidth: `${b.w + 2 * pad}px`, minHeight: `${b.h + 2 * pad}px`, padding: `0 ${pad}px`, boxSizing: 'border-box', color: css(c.fg), textShadow: c.edge ?? '', lineHeight: '1.25', textAlign: b.centred ? 'center' : '', justifyContent: b.centred ? 'center' : '' });
     root.style.setProperty('--plate', css(c.bg, c.alpha)); // see overlay.css
     root.style.setProperty('--trim', b.color?.tight ? '9%' : '0%'); // leaves the border of a button free
     stage.append(root);
@@ -85,6 +105,8 @@ window.lt.on('screen', (d, count) => {
     const fits = (s) => { root.style.fontSize = `${s}px`; return b.lines > 1 ? root.scrollHeight : (root.scrollWidth > root.clientWidth + 1 ? 1e9 : 0); };
     fits(fitSize(size, Math.max(9, size * 0.55), b.lines > 1 ? b.h + 2 * pad + 2 : 1, fits));
     if (b.centred) root.style.left = `${Math.max(0, b.x + b.w / 2 - root.offsetWidth / 2)}px`;
+    // A paragraph begins where the original began, even if the translation needs fewer rows. Everything else stands in the middle.
+    else if (b.lines > 1) Object.assign(root.style, { alignItems: 'flex-start', paddingTop: `${Math.max(0, pad + b.lineHeight / 2 - 0.625 * parseFloat(root.style.fontSize))}px` });
   }
 });
 

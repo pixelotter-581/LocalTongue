@@ -14,6 +14,11 @@ test('joins words with a space, Chinese and Japanese without, and undoes hyphena
 test('puts words on the same row together but keeps columns apart', () => {
   assert.deepEqual(mergeRows([row('world', 110, 11, 80), row('Hello', 20, 10, 80)]).map((r) => r.text), ['Hello world']);
   assert.equal(mergeRows([row('Attack', 20, 10, 90), row('Items', 500, 10, 80)]).length, 2);
+  // Entries of a menu that stand close together.
+  const near = [row('Bahasa Melayu', 30, 10, 186), row('繁體中文', 252, 10, 108)], halves = [row('I know', 30, 10, 90), row('that you are here', 150, 10, 200)];
+  assert.equal(mergeRows(near, 1.6, true).length, 2);
+  assert.equal(mergeRows([row('Load Game', 30, 10, 130), row('Settings', 190, 10, 100)], 1.6, true).length, 2);
+  assert.equal(mergeRows(halves, 1.6, true).length, 1);
 });
 
 test('finds the speaker in the usual places', () => {
@@ -30,6 +35,30 @@ test('a name in another colour counts as a speaker', () => {
   const lines = [{ ...row('Reglok', 20, 0, 90), color: gold }, { ...row('No.', 20, 36, 60), color: white }];
   assert.equal(readDialogue(lines).speaker, 'Reglok');
   assert.equal(readDialogue(lines.map((l) => ({ ...l, color: white }))).speaker, '');
+});
+
+test('somebody who has spoken before is known again', () => {
+  const rows = [row('あかね', 16, 13, 98, 37), row('ききたい？ききたいよね？', 57, 66, 420, 37)], known = new Set(['あかね']);
+  assert.equal(readDialogue(rows).speaker, 'あかね'); // set back from the text by the height of a letter
+  assert.deepEqual([readDialogue([rows[0]], known).speaker, readDialogue([rows[0]], known).text], ['あかね', '']); // the text is still to come
+  assert.equal(readDialogue([rows[0]]).text, 'あかね');
+  assert.equal(readDialogue([row('Wren', 20, 0, 60), row('Go!', 20, 36, 50)], new Set(['Wren'])).speaker, 'Wren');
+  assert.equal(readDialogue([row('Wren!', 20, 0, 66)], new Set(['Wren'])).text, 'Wren!');
+});
+
+test('a name in larger type counts as a speaker, however short the text is', () => {
+  const rows = (name, text) => [{ ...row(name, 239, 0, 56, 35), size: 30 }, { ...row(text, 263, 41, 72, 27), size: 22 }];
+  assert.deepEqual([readDialogue(rows('Me', 'Good...')).speaker, readDialogue(rows('Me', 'Good...')).text], ['Me', 'Good...']);
+  assert.equal(readDialogue(rows('Fine.', 'Good...')).speaker, '');
+  const green = { fg: [200, 255, 200] }, white = { fg: [253, 255, 253] };
+  assert.equal(readDialogue([{ ...row('シルビー', 241, 0, 126, 41), size: 31, color: green }, { ...row('こんにちは、授業は？', 264, 41, 223, 34), size: 23, color: white }]).speaker, 'シルビー');
+  assert.equal(readDialogue([{ ...row('We did', 20, 0, 90), size: 22, color: white }, { ...row('not go there.', 20, 33, 160), size: 23, color: { fg: [250, 250, 250] } }]).speaker, '');
+});
+
+test('small print below the text is left out', () => {
+  const rows = [{ ...row('More than just talking, more than just', 265, 44, 691, 28), size: 22 }, { ...row('when our classes end.', 265, 73, 245, 23), size: 22 }, { ...row('Back History Skip Auto Save', 445, 160, 320, 18), size: 14 }];
+  assert.equal(readDialogue(rows).text, 'More than just talking, more than just when our classes end.');
+  assert.equal(readDialogue(rows.slice(1)).text, 'when our classes end.');
 });
 
 test('does not mistake ordinary text for a speaker', () => {
@@ -103,6 +132,11 @@ test('sees which labels are centred, how much room they have, and leaves a logo 
   assert.equal(readScreen([row('CHAPTER ONE', 600, 400, 700, 120), row('The long way home', 700, 560, 500, 40)], 1080).length, 2);
 });
 
+test('a light right behind the last letter is not read along', () => {
+  assert.equal(readDialogue([row("It's not that deep.º", 20, 0, 300)]).text, "It's not that deep.");
+  assert.equal(readDialogue([row('Llegaste el 1.º', 20, 0, 300)]).text, 'Llegaste el 1.º');
+});
+
 test('takes arrows beside a name off', () => {
   const rows = [row('CONDUCTOR>>>>', 20, 0, 220, 26), row('Thank you, my wife is very excited about it.', 20, 50, 640), row('She has the tickets.', 20, 86, 300)];
   assert.equal(readDialogue(rows).speaker, 'CONDUCTOR');
@@ -144,4 +178,17 @@ test('two sizes of type that happen to start at the same place are kept apart', 
   assert.equal(of('Credits').size, 19.4);
   assert.equal(of('Settings').centred, true);
   assert.equal(of('Press any key to begin').centred, false, 'at the left edge texts start flush');
+});
+
+test('a list set from the left stays that way, even if a box or two are a little off', () => {
+  // The languages on the settings page of a Ren'Py game, as they were measured
+  const at = (text, x, y, w, h = 33) => ({ text, x, y, w, h, size: 26.4, conf: 1 });
+  const list = [at('Language', 1005, 300, 149, 36), at('English', 1026, 334, 98, 36), at('Česky', 1027, 369, 82, 37), at('Dansk', 1028, 408, 81, 30), at('Français', 1028, 444, 104), at('Italiano', 1015, 480, 111, 31), at('Bahasa Melayu', 1030, 517, 186, 30)];
+  const read = readScreen(list, 1080, 1920), of = (text) => read.find((b) => b.text === text);
+  assert.ok(read.every((b) => !b.centred));
+  assert.deepEqual([of('Italiano').x, of('Italiano').w], [1027, 99], 'begins where the others do');
+  assert.equal(of('Language').x, 1005, 'a heading may stand out');
+  const menu = readScreen([at('开始', 900, 400, 60), at('载入', 901, 460, 60), at('设置', 900, 520, 60)], 1080, 1920);
+  assert.ok(menu.every((b) => b.centred), 'equally long, in the middle of the screen');
+  assert.ok(readScreen([at('开始', 300, 400, 60), at('载入', 301, 460, 60), at('设置', 300, 520, 60)], 1080, 1920).every((b) => !b.centred));
 });

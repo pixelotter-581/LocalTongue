@@ -3,8 +3,9 @@
 // Games type text out letter by letter, often in front of a picture that never stands still. So this does
 // not ask "has the picture changed?" but "have the letters changed?": after the first reading the colour of
 // the text is known, and only pixels of that colour count. One reading is then enough for most lines.
-// Many games let a small arrow blink after a finished line. When something small has changed and the text turns
-// out to be the same, that spot is left out of account until another text appears.
+// Many games let a small sign blink after a finished line, often right behind the last letter. So only ink in new places
+// counts as typing, not what comes and goes. And when something small has changed and the text turns out to be the same,
+// that spot is left out of account until another text appears.
 // Where the picture behind the text moves, a passing light can spoil a letter. So once the line has been reported,
 // several pictures are combined into one that shows only what stands still, and that one is read as well.
 import { change, ink, keepStill, thumbnail } from './image.js';
@@ -20,6 +21,8 @@ const TYPING = 900; // the same while the text is growing: it will come to rest 
 const PATROL = 3000; // ms between readings when only the background moves
 const STILLS = 7; // pictures to combine for the second look
 const SMALL = 0.04; // share of the cells that a blinking arrow may take up
+const SIGN = 10; // cells that such a sign right behind the text may take up
+const STIRRED = 0.1; // share of the picture beside the text that changes when the scene moves
 const FINISHED = /[.!?…。！？♪~～"”’」』)\]*—–-]\s*$/;
 
 export class Watcher {
@@ -37,9 +40,12 @@ export class Watcher {
   reset() {
     Object.assign(this, {
       run: (this.run ?? 0) + 1, busy: false, image: null, small: null, letters: null, colours: null, grid: [96, 24],
-      atRead: null, movedAt: 0, readAt: -1e9, pending: null, sent: null, shown: false, before: null, empty: 0, blinks: null, goneAt: -1e9, mix: null, pendingAt: 0, typing: false, steady: false,
+      atRead: null, most: null, movedAt: 0, readAt: -1e9, pending: null, sent: null, shown: false, before: null, empty: 0, blinks: null, goneAt: -1e9, mix: null, pendingAt: 0, typing: false, steady: false, unrest: 0,
     });
   }
+
+  /** Does the scene behind the text move all the time? A light here and there or a change of scene does not count. */
+  get moving() { return this.unrest > 0.5; }
 
   /** The line on display is unchanged and needs nothing more: looking less often will do. */
   get quiet() { return this.shown && this.steady && !this.mix && !this.pending && !this.busy; }
@@ -63,10 +69,40 @@ export class Watcher {
   #look(image, now) {
     const small = thumbnail(image, 128, 32);
     const letters = this.colours && ink(image, this.colours, ...this.grid);
-    if (letters && this.letters ? change(letters, this.letters, this.blinks) > LETTERS : change(small, this.small) > MOVED) this.movedAt = now;
+    if (letters && this.letters ? this.#typed(letters) : change(small, this.small) > MOVED) this.movedAt = now;
+    if (this.small && letters?.length === this.letters?.length) this.unrest += ((this.#stirred(small, letters) > STIRRED) - this.unrest) / 10;
     Object.assign(this, { image, small, letters });
     // The old letters are gone: take the old translation away now, not after the next reading.
     if (this.shown && letters && this.atRead?.letters && this.#gone(letters)) { this.shown = false; this.goneAt = now; this.emit({ type: 'typing' }); }
+  }
+
+  /** Share of the picture that has changed, apart from where there are or were letters. */
+  #stirred(small, letters) {
+    const [w, h] = this.grid;
+    let free = 0, moved = 0;
+    for (let y = 0; y < 32; y++) for (let x = 0; x < 128; x++) {
+      const c = Math.floor(((y + 0.5) * h) / 32) * w + Math.floor(((x + 0.5) * w) / 128);
+      if (letters && [c, c - 1, c + 1, c - w, c + w].some((i) => letters[i] || this.letters[i])) continue;
+      free++;
+      if (Math.abs(small[y * 128 + x] - this.small[y * 128 + x]) > MOVED) moved++;
+    }
+    return moved / Math.max(400, free);
+  }
+
+  /** Is there ink where none has been since this text began, or has the text gone? */
+  #typed(letters) {
+    if (this.most?.length !== letters.length) this.most = Uint8Array.from(this.letters.length === letters.length ? this.letters : letters);
+    const { most, blinks } = this;
+    let added = false, lost = 0;
+    for (let i = 0; i < letters.length; i++) {
+      if (blinks?.[i]) continue;
+      if (letters[i] > most[i] + LETTERS) added = true;
+      else if (letters[i] < most[i] - LETTERS) lost++;
+      if (letters[i] > most[i]) most[i] = letters[i];
+    }
+    if (lost <= SIGN) return added;
+    most.set(letters);
+    return true;
   }
 
   /** Has at least this share of the letters of the line shown vanished? */
@@ -207,6 +243,6 @@ export class Watcher {
     // Light letters on a darker picture or the other way round? With both at once there is no second look.
     const sides = (found.colours ?? []).map((c) => c.bg && Math.sign(c.fg[0] * 2 + c.fg[1] * 5 + c.fg[2] - c.bg[0] * 2 - c.bg[1] * 5 - c.bg[2]));
     this.mix = sides.length && sides.every((s) => s && s === sides[0]) ? { darkest: sides[0] > 0, count: 0, moved: false, small: this.small } : null;
-    this.emit({ type: 'line', ...found });
+    this.emit({ type: 'line', ...found, moving: this.moving });
   }
 }

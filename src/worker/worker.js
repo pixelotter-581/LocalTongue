@@ -3,6 +3,7 @@
 import path from 'node:path';
 import * as ort from 'onnxruntime-node';
 import { Ocr } from './ocr.js';
+import { BoxReader } from './reader.js';
 import { Vad } from './vad.js';
 import { Leveller, Segmenter, toWav } from '../shared/segmenter.js';
 
@@ -10,8 +11,7 @@ let ocr, vad, segmenter, port;
 const leveller = new Leveller();
 let queue = Promise.resolve();
 let speaking = false;
-let reader = { key: '', name: '', reads: 0 }; // what "auto" has settled on for the framed area
-let before = null; // the picture read last, with its lines
+let reader = null, place = ''; // for the framed area, with what it has learned there
 
 const report = (e) => process.parentPort.postMessage({ type: 'error', message: String(e?.stack ?? e) });
 
@@ -40,18 +40,9 @@ async function onMessage(m) {
     const t = performance.now();
     try {
       const image = { data: new Uint8ClampedArray(m.data), width: m.width, height: m.height };
-      const key = `${m.width}x${m.height}`;
-      const auto = m.recogniser === 'auto';
-      // Look again now and then, in case the first text seen was not typical.
-      const known = auto && reader.key === key && reader.name && reader.reads++ % 60 !== 59;
-      const recogniser = known ? reader.name : m.recogniser;
-      if (m.afresh || before?.recogniser !== recogniser || before.key !== key) before = null;
-      const { lines, recogniser: used } = await ocr.read(image, { recogniser, maxSide: m.maxSide, before, textHeight: before?.textHeight });
-      if (auto && !known) reader = { key, name: lines.length ? used : '', reads: 0 };
-      const heights = lines.map((l) => l.h).sort((p, q) => p - q);
-      before = { key, recogniser: auto && lines.length ? reader.name : recogniser, image, lines, textHeight: heights[0] ?? before?.textHeight ?? 0 };
-      port.postMessage({ type: 'lines', id: m.id, lines, ms: performance.now() - t });
-    } catch (e) { port.postMessage({ type: 'lines', id: m.id, lines: [], error: String(e?.message ?? e) }); report(e); }
+      if (!reader || m.place !== place) { place = m.place; reader = new BoxReader(ocr, m.recogniser); }
+      port.postMessage({ type: 'read', id: m.id, found: await reader.read(image, { afresh: m.afresh, maxSide: m.maxSide }), ms: performance.now() - t });
+    } catch (e) { port.postMessage({ type: 'read', id: m.id, found: null }); report(e); }
   } else if (m.type === 'audio') {
     // One frame after the other: the detector remembers what it has just heard.
     queue = queue.then(() => hear(new Float32Array(m.pcm))).catch(report);

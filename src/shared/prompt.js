@@ -8,6 +8,21 @@ import { LANGUAGES } from './languages.js';
 const zhPrompt = (target) => target === 'zh' || target === 'zh-TW';
 const colon = (target) => (zhPrompt(target) || target === 'ja' ? '：' : ': ');
 
+/** Languages in which "You were right." depends on whether it is said to a man or to a woman. */
+export const GENDERED = new Set(['ru', 'uk', 'pl', 'cs', 'es', 'pt', 'it', 'fr', 'ar']);
+
+/** The main character often speaks without a name. This is how the model best understands who is meant, tried in Russian and Polish. */
+export const NARRATOR = 'the narrator';
+
+/** Is somebody called by name in this line? "Ash, two of the usual." "Good night, Ash!" */
+export function calls(text, name) {
+  const words = name.split(/\s+/), forms = [name, ...(words.length > 1 ? [words[0], words.at(-1)] : [])].filter((w) => w.length > 2 || !/\p{Script=Latin}/u.test(w));
+  return forms.some((w) => {
+    const n = `${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:さん|くん|君|ちゃん|様|さま|殿|씨|님|아|야)?`;
+    return new RegExp(`(?:^|[.!?…。！？]\\s*)${n}\\s*[,，、!！?？…]|[,，、]\\s*(?:my \\p{L}+ |dear |old )?${n}\\s*(?:[.!?…。！？]|$)`, 'u').test(text);
+  });
+}
+
 /** One text on its own: menus, item names, signs. The wording is the model's official one. */
 export function singlePrompt(text, target, terms = []) {
   const t = LANGUAGES[target];
@@ -42,19 +57,20 @@ function opening(target, { game, people, terms }) {
  * @param {object} o
  * @param {string} o.text        the line to translate
  * @param {string} [o.speaker]   name shown in the game
- * @param {Array<{speaker,text,translation}>} o.history  earlier lines, oldest first
+ * @param {string} [o.to]        who is spoken to, for languages where that makes a difference
+ * @param {Array<{speaker,to?,text,translation}>} o.history  earlier lines, oldest first
  * @param {Map<string,{to?:string,gender?:'m'|'f'}>} o.names  what is known about each speaker
  * @param {Array<{name,to?,gender?}>} o.people  who is listed at the top; every change there makes the engine read everything again
  */
-export function dialogueMessages({ text, speaker = '', target, history = [], names = new Map(), people = [], terms = [], game = '' }) {
+export function dialogueMessages({ text, speaker = '', to = '', target, history = [], names = new Map(), people = [], terms = [], game = '' }) {
   const c = colon(target);
   const messages = [];
-  const say = (who, line) => (who ? `${who}: ${line}` : line);
+  const say = (who, other, line) => (who ? `${who}${other ? ` (to ${other})` : ''}: ${line}` : line);
   for (const h of history) {
-    messages.push({ role: 'user', content: say(h.speaker, h.text) });
+    messages.push({ role: 'user', content: say(h.speaker, h.to, h.text) });
     messages.push({ role: 'assistant', content: h.speaker ? `${names.get(h.speaker)?.to ?? h.speaker}${c}${h.translation}` : h.translation });
   }
-  messages.push({ role: 'user', content: say(speaker, text) });
+  messages.push({ role: 'user', content: say(speaker, to, text) });
   messages[0].content = opening(target, { game, people, terms }) + messages[0].content;
   const known = speaker && names.get(speaker)?.to;
   // Starting the answer with the name saves time and keeps names the same throughout the game.
@@ -62,18 +78,18 @@ export function dialogueMessages({ text, speaker = '', target, history = [], nam
   return { messages, prefix: known ? (known + c).trimEnd() : '' };
 }
 
-/** Separate the model's answer into the speaker's translated name and the line itself. */
-export function readAnswer(answer, { speaker = '', prefix = '' } = {}) {
+/** Separate the model's answer into the speaker's translated name and the line itself. If the listener was named, "(to Tom)" may come back with the name. */
+export function readAnswer(answer, { speaker = '', to = '', prefix = '' } = {}) {
   let text = answer;
   if (prefix) {
     if (text.startsWith(prefix)) text = text.slice(prefix.length);
     return { name: '', text: text.trim() };
   }
   if (speaker) {
-    const m = text.match(/^\s*([^:：\n]{1,40}?)\s*[:：]\s*([\s\S]*)$/);
-    if (m) return { name: m[1], text: m[2].trim() };
+    const beside = to ? to.length + 12 : 0, m = text.match(new RegExp(`^\\s*([^:：\\n]{1,${40 + beside}}?)\\s*[:：]\\s*([\\s\\S]*)$`));
+    if (m) return { name: to ? m[1].replace(/\s*[(（][^()（）]*[)）]$/, '') : m[1], text: m[2].trim() };
     // While the answer is still arriving, do not show a bare name as if it were the line.
-    if (text.trim().length < 24 && !/[.!?。！？…]/.test(text)) return { name: '', text: '', pending: true };
+    if (text.trim().length < 24 + beside && !/[.!?。！？…]/.test(text)) return { name: '', text: '', pending: true };
   }
   return { name: '', text: text.trim() };
 }

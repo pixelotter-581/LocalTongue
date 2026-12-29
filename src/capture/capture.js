@@ -1,6 +1,6 @@
 // Hidden window that looks at the screen and listens to what the computer plays. Nothing is stored:
 // pictures and sound go to the background worker and are forgotten.
-import { describe } from '../shared/layout.js';
+import { withoutLetters } from '../shared/backdrop.js';
 import { Watcher } from '../shared/watch.js';
 
 const TICK = 60; // ms between looks at the framed area
@@ -13,7 +13,7 @@ const portReady = new Promise((resolve) => {
     if (e.source !== window || e.data !== 'lt-port') return;
     [port] = e.ports;
     // A new line means that the reader was started again: what the old one was asked will not be answered.
-    for (const answer of waiting.values()) answer({ lines: [], ms: 0 });
+    for (const answer of waiting.values()) answer({ found: null });
     waiting.clear();
     port.onmessage = ({ data }) => { waiting.get(data.id)?.(data); waiting.delete(data.id); };
     resolve();
@@ -149,21 +149,26 @@ const read = (image, recogniser, afresh) => new Promise((resolve) => {
   waiting.set(id, resolve);
   const data = image.data.buffer;
   // Copied on purpose: a transferred buffer arrives in the other process as null.
-  port.postMessage({ type: 'read', id, data, width: image.width, height: image.height, recogniser, afresh, maxSide: 1280 });
+  port.postMessage({ type: 'read', id, data, width: image.width, height: image.height, place, recogniser, afresh, maxSide: 1280 });
 });
 
-let watched = null;
+let watched = null, place = '';
 const watcher = new Watcher({
   async read(image, afresh) {
-    const { width, height } = image;
-    const { lines, ms } = await read(image, watched.recogniser, afresh);
-    return { ...describe(lines), width, height, ms };
+    const { found, ms } = await read(image, watched.recogniser, afresh);
+    return found && { ...found, ms, image };
   },
-  emit: (event) => window.lt.call('text', event),
+  emit({ image, ...event }) {
+    // In front of a moving scene a still piece of it would stand out more than a plate.
+    if (event.type === 'line' && !event.moving) event.patch = withoutLetters(image, [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], event.lineHeight);
+    window.lt.call('text', event);
+  },
 });
 
 function watch(next) {
-  if (JSON.stringify(next) !== JSON.stringify(watched)) watcher.reset();
+  const now = JSON.stringify(next);
+  if (now !== place) watcher.reset();
+  place = now;
   watched = next;
 }
 

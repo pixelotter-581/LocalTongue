@@ -19,7 +19,7 @@ const { ipcRenderer } = require('electron'), log = (n, d) => ipcRenderer.send('l
 const paint = window.scene(document.getElementById('c')), name = document.getElementById('name'), text = document.getElementById('text');
 let frames = 0, last = performance.now(), slow = 0, prev = performance.now();
 (function draw(now) {
-  paint(now);
+  paint(location.search === '?still' ? 9000 : now); // most games do not move behind their dialogue
   frames++; if (now - prev > 34) slow++; prev = now;
   if (now - last > 1000) { document.getElementById('fps').textContent = `${frames} fps`; log('fps', { fps: Math.round((frames * 1000) / (now - last)), slow }); frames = 0; slow = 0; last = now; }
   requestAnimationFrame(draw);

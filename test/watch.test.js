@@ -14,10 +14,10 @@ function picture(text, shift = 0) {
 }
 /** Plays pictures every 60 ms; a reading takes 60 ms. Returns the events with their times. */
 async function play(frames, extra = {}) {
-  let now = 0, reads = 0; const events = [];
-  const w = new Watcher({ clock: () => now, emit: (e) => events.push([now, e.type, e.text]), read: async (i) => { reads++; return { speaker: '', width: W, height: H, text: i.text, box: i.text ? { x: 10, y: 20, w: i.text.length * 9, h: 24 } : null, colours: i.text ? [WHITE] : [], lineHeight: 24, conf: 0.99 }; }, ...extra });
+  let now = 0, reads = 0; const events = [], moving = [];
+  const w = new Watcher({ clock: () => now, emit: (e) => { events.push([now, e.type, e.text]); if (e.type === 'line') moving.push(e.moving); }, read: async (i) => { reads++; return { speaker: '', width: W, height: H, text: i.text, box: i.text ? { x: 10, y: 20, w: i.text.length * 9, h: 24 } : null, colours: i.text ? [WHITE] : [], lineHeight: 24, conf: 0.99 }; }, ...extra });
   for (const f of frames) { await w.tick(f); now += 60; }
-  return { events, reads };
+  return { events, reads, moving };
 }
 const line = 'Take the lamp and go.';
 const typed = (s, move) => Array.from({ length: s.length }, (_, i) => picture(s.slice(0, i + 1), move ? i * 7 : 0));
@@ -25,11 +25,12 @@ const still = (s, n, move) => Array.from({ length: n }, (_, i) => picture(s, mov
 
 test('a typed-out line is reported once, soon after its last letter', async () => {
   for (const move of [false, true]) {
-    const { events, reads } = await play([...still('', 5, move), ...typed(line, move), ...still(line, 60, move)]);
+    const { events, reads, moving } = await play([...still('', 5, move), ...typed(line, move), ...still(line, 60, move)]);
     const lines = events.filter((e) => e[1] === 'line' && e[2] === line), end = (5 + line.length - 1) * 60;
     assert.equal(lines.length, 1, JSON.stringify(events));
     assert.ok(lines[0][0] - end <= 420, `after ${lines[0][0] - end} ms`);
     assert.ok(reads < 20, `${reads} readings`);
+    assert.equal(moving[0], move, 'does the scene move?');
   }
 });
 
@@ -51,6 +52,9 @@ test('a changed number is a new line, a misread letter is not', () => {
   assert.equal(sameLine('You received 5 gold coins from him.', 'You receіved 5 gold coins from him.'), true);
   assert.equal(sameLine('Wren is afraid of the dark, too', '6 Wren is afraid of the dark, too. .'), true);
   assert.equal(sameLine('5 gold coins received from him.', '6 gold coins received from him.'), false);
+  assert.equal(sameLine('…She said that?', '...She said that?'), true);
+  assert.equal(sameLine('Then I drink slowly.', 'Then I drink slowly...'), true);
+  assert.equal(sameLine('No.', 'So.'), false);
 });
 
 test('letters are compared without the background', () => {
@@ -75,4 +79,14 @@ test('in front of a moving picture the line is read a second time from several p
   const said = async (move) => (await play([...still('', 5, move), ...still(line, 40, move)], { read })).events.filter((e) => e[1] === 'line').map((e) => e[2]);
   assert.deepEqual(await said(true), [misread, line]);
   assert.deepEqual(await said(false), [misread]); // a still picture would look the same the second time
+});
+
+test('a sign that blinks right behind the last letter does not hold the line up', async () => {
+  const blinking = (n) => Array.from({ length: n }, (_, i) => picture(i % 6 < 3 ? `${line}#` : line, 500 + i * 7));
+  // The reader does not take the sign for a letter.
+  const read = async (i) => { const text = i.text.replace('#', ''); return { speaker: '', width: W, height: H, text, box: text ? { x: 10, y: 20, w: text.length * 9, h: 24 } : null, colours: text ? [WHITE] : [], lineHeight: 24, conf: 0.99 }; };
+  const { events } = await play([...still('', 5, true), ...typed(line, true), ...blinking(80)], { read });
+  const lines = events.filter((e) => e[1] === 'line'), end = (5 + line.length - 1) * 60;
+  assert.deepEqual(lines.map((e) => e[2]), [line], JSON.stringify(events));
+  assert.ok(lines[0][0] - end <= 480, `after ${lines[0][0] - end} ms`);
 });

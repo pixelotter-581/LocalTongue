@@ -3,12 +3,13 @@
 <p align="center">Play games in your language. Translates the text on screen <b>and the voices</b>, on your own computer.</p>
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-![A line of dialogue before and after](docs/dialogue.jpg)
+![A Japanese conversation in a game: each line turns into English in the same place, a second or two after it has appeared](docs/demo.webp)
+<sub>Recorded in real time on a laptop without a separate graphics card.</sub>
 
 - **Free, no account, no key, no cloud.** One download, then it works without internet. Nothing you see or hear leaves your computer.
-- **Dialogue in place.** Draw a frame around the text box once. Every new line is replaced by its translation, in the game's own colours.
+- **Dialogue in place.** Draw a frame around the text box once. The original letters disappear from the picture, and the translation stands there instead, in the game's own colour and size.
 - **Voices and cutscenes.** Listens to the sound your computer plays and subtitles what is said, also over music.
-- **It follows the conversation.** Earlier lines and the speaker's name go into the translation, and names stay the same throughout a game.
+- **It follows the conversation.** Earlier lines, who is speaking and who is spoken to go into the translation, and names stay the same throughout a game.
 - **No graphics card needed.** It runs on two to four processor threads at low priority, so the graphics card stays free for the game.
 
 ## Download
@@ -52,17 +53,18 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 
 | | Result |
 |---|---|
-| **Text recognition** | 179 of 181 lines right to the letter: English, German, Russian, Japanese and Korean, in boxes, on glass and straight on a moving picture |
+| **Text recognition** | test scene: 179 of 181 lines right to the letter, in five languages, in boxes, on glass and straight on a moving picture. Two visual novels with see-through boxes: 180 of 191, in English, Chinese, Japanese, Korean and Russian. These recordings also served to improve the program, so expect a little less elsewhere |
 | **Dialogue** | first words about a second after the line has finished appearing, complete after 1.7 seconds (median); 33 of 40 lines within two seconds, all within three |
-| **Voices** | subtitle complete 1.2 to 2.3 seconds after the sentence, also with music |
+| **Voices** | the subtitle begins about a second after the sentence and is complete after 1.2 to 2.4 seconds, after a very long sentence up to 4; also with music |
 | **Whole screen** | read after 2.7 seconds; usual menu words appear at once, a page with 27 texts, half of them sentences, is complete after 13 |
 | **Memory** | 2 GB, with voices 2.5 GB, as the Task Manager shows it; none on the graphics card |
 | **Endurance** | one hour of dialogue and voices without a fault, memory use did not grow |
 | **Translation** | COMET-22 score 85.4 of 100 for 360 lines of game dialogue from English into Chinese, Japanese, Russian, German, Spanish and Polish, against the human translations |
+| **Men and women** | “You were right” sounds different in Russian or Polish when a woman hears it. Of 20 such sentences 17 to 20 come out right once you have told the program who is a woman; before version 0.2 it was 15 |
 
-So far it has been tried with one commercial game and with the stand-in game in this repository. Reports on other games are welcome, best with a picture of the dialogue box.
+So far it has been tried with one commercial game, with the sample games of the visual novel engines Ren'Py and TyranoScript, with the test game of EasyRPG (RPG Maker 2000, pixel letters), and with the stand-in game in this repository. Reports on other games are welcome, best with a picture of the dialogue box.
 
-What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are not translated; several people talking at once end up in one subtitle. Games that run in *exclusive* full screen cover the translations; choose borderless.
+What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are not translated; several people talking at once end up in one subtitle. Games that run in *exclusive* full screen cover the translations; choose borderless.
 
 ## Is this allowed in online games?
 
@@ -80,6 +82,8 @@ sound ──► somebody speaking? ─► speech to text ──┘   Hy-MT3 1.8B
 - After the first reading the program knows the colour of the text and watches only pixels of that colour. So it notices that a line is finished even while the picture behind it moves.
 - Once a line is shown, several pictures of it are combined into one in which only what stands still is left, and that one is read as well. It mends letters that a passing light had spoiled.
 - The dialogue is sent to the model as a running script. The engine keeps what it has already read, so ten earlier lines cost nothing extra. Once a speaker's name has been translated, every answer starts with it.
+- For languages that mark it, each line also says who is spoken to: “Mara (to Tom): You were right.” That is whoever is called by name, otherwise the last other person who spoke. The main character often speaks without a name: say once per game, on the page *Names*, whether that is a woman or a man, and the narration comes out right as well.
+- The letters are taken out of the captured picture, what was behind them is worked out from their surroundings, and the translation is set in front of that. Only where the scene behind the text never stands still does a plain plate appear.
 - Where a game speaks its lines aloud, the voice says what the framed text says. So speech gets a subtitle only if it comes long after the line appeared, or if there is no text.
 - Repeated lines come from memory, without calculation. Words that all menus share, such as “New Game”, come from [a small table](src/shared/menu.js): standing alone they are easily mistranslated.
 - The overlay is left out of screen captures, so the program never reads its own translation. If you want it in your stream, there is a setting; the translation then appears beside the frame.
@@ -95,7 +99,7 @@ npm start
 npm test
 ```
 
-`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: just under 4,000 lines of plain JavaScript.
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 4,200 lines of plain JavaScript.
 
 ## Licence
 

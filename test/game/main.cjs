@@ -1,5 +1,5 @@
 // A stand-in for a game, to test LocalTongue against: moving picture, typed-out dialogue, voices.
-//   electron test/game [--lines=file.json] [--log=file.jsonl] [--style=box] [--pause=2500] [--limit=20] [--voice=file.wav] [--loop=seconds] [--delay=milliseconds] [--screen=menu|title] [--language=ja] [--backdrop=yes] [--arrow=yes] [--record=folder] [--x=100] [--y=60]
+//   electron test/game [--lines=file.json] [--log=file.jsonl] [--style=box] [--pause=2500] [--limit=20] [--voice=file.wav] [--loop=seconds] [--delay=milliseconds] [--screen=menu|title] [--language=ja] [--backdrop=yes] [--still=yes] [--arrow=yes] [--record=folder] [--x=100] [--y=60]
 const { app, BrowserWindow, ipcMain, screen } = require('electron');
 const fs = require('node:fs'), path = require('node:path');
 const opt = Object.fromEntries(process.argv.filter((a) => /^--\w+=/.test(a)).map((a) => [a.slice(2, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
@@ -26,7 +26,7 @@ app.whenReady().then(async () => {
   const lines = JSON.parse(fs.readFileSync(opt.lines ?? path.join(__dirname, 'lines.json'), 'utf8'));
   const voices = (opt.voice ?? '').split(',').filter(Boolean).map((f) => ({ name: path.basename(f), data: fs.readFileSync(f).toString('base64') }));
   if (opt.screen) { await w.loadFile(path.join(__dirname, `${opt.screen}.html`), { search: opt.language ?? '' }); return; }
-  await w.loadFile(path.join(__dirname, 'index.html'));
+  await w.loadFile(path.join(__dirname, 'index.html'), { search: opt.still ? 'still' : '' });
   if (opt.record) record(w, opt.record);
   w.webContents.send('play', { lines: lines.slice(Number(opt.from ?? 0)).slice(0, Number(opt.limit ?? 1000)), style: opt.style ?? 'box', pause: Number(opt.pause ?? 2500), speed: Number(opt.speed ?? 45), volume: Number(opt.volume ?? 0.1), music: Number(opt.music ?? 0), arrow: opt.arrow === 'yes', loop: Number(opt.loop ?? 0), delay: Number(opt.delay ?? 0), voices, bounds: w.getContentBounds() });
 });

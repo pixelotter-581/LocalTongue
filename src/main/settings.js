@@ -17,7 +17,7 @@ export const DEFAULTS = {
   threads: 0,            // 0: choose
   visibleInRecordings: false,
   hotkeys: { frame: 'Alt+1', screen: 'Alt+2', voices: 'Alt+3', hide: 'Alt+`' },
-  region: null,          // { displayId, x, y, w, h } as shares of the screen
+  region: null,          // { displayId, x, y, w, h, game }: shares of the screen, and the game it was drawn for
   games: {},             // per game: { names: { Name: { to, gender, fixed } }, terms: [[a, b]] }
   seenWelcome: false,
 };

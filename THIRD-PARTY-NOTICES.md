@@ -10,6 +10,7 @@ LocalTongue itself is free software under the [GPL-3.0-or-later](LICENSE). It is
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | runs text recognition and speech detection | MIT | yes, unchanged |
 | [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) models: PP-OCRv6 small, PP-OCRv5 Korean and Cyrillic | reads text on the screen | Apache-2.0, [text](licenses/Apache-2.0.txt) | yes, unchanged |
 | [Silero VAD](https://github.com/snakers4/silero-vad) 6 | notices when somebody speaks | MIT | yes, unchanged |
+| [Ren'Py](https://www.renpy.org/) | wording of common menu entries in twelve languages (part of `src/shared/menu.js`) | MIT | as text |
 | [Tencent Hy-MT3 1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B) | translates | Apache-2.0 | no, the program downloads it from the publisher |
 | [Cohere Transcribe 2 Nano](https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF) | writes down spoken lines | Apache-2.0 | no, the program downloads it when voices are first switched on |
 
@@ -21,6 +22,7 @@ The following notice applies to each of the MIT-licensed parts above, with these
 - llama.cpp: Copyright (c) 2023-2026 The ggml authors
 - ONNX Runtime: Copyright (c) Microsoft Corporation
 - Silero VAD: Copyright (c) 2020-present Silero Team
+- Ren'Py: Copyright 2004-2026 Tom Rothamel
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >

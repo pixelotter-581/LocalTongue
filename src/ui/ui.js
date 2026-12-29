@@ -1,5 +1,6 @@
 import { LANGUAGES } from '../shared/languages.js';
 import { translate, UI_LANGUAGES } from '../shared/i18n.js';
+import { GENDERED } from '../shared/prompt.js';
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter((c) => c != null)); return e; };
@@ -128,21 +129,25 @@ document.querySelector('nav').addEventListener('keydown', (e) => {
 
 function renderNames({ game, names, terms }) {
   const box = $('names');
-  if (box.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // do not disturb typing
+  if (box.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return; // do not disturb typing
   if (!game && !Object.keys(names).length) { box.replaceChildren(make('p', { className: 'empty', textContent: t('names.none') })); return; }
+  const sexes = (name, v) => { const e = make('select', { ariaLabel: name }, ...[['', 'names.unknown'], ['f', 'names.f'], ['m', 'names.m']].map(([value, key]) => make('option', { value, textContent: t(key) }))); e.value = v?.gender ?? ''; return e; };
+  // The player's own character often has no name on the screen. It is kept under the empty name.
+  const you = sexes(t('names.you'), names['']);
+  you.onchange = () => { window.lt.call('set-name', '', { gender: you.value }); you.blur(); };
   const row = (name, v) => {
     const to = make('input', { type: 'text', value: v.to ?? '', ariaLabel: `${t('names.as')}: ${name}` });
-    const gender = make('select', { ariaLabel: name }, ...[['', 'names.unknown'], ['f', 'names.f'], ['m', 'names.m']].map(([value, key]) => make('option', { value, textContent: t(key) })));
-    gender.value = v.gender ?? '';
+    const gender = sexes(name, v);
     const store = () => window.lt.call('set-name', name, { to: to.value.trim(), gender: gender.value });
-    to.onchange = store; gender.onchange = store;
+    to.onchange = store; gender.onchange = () => { store(); gender.blur(); };
     return make('tr', {}, make('td', { textContent: name }), make('td', {}, to), make('td', {}, gender), make('td', {}, make('button', { className: 'quiet', textContent: '✕', type: 'button', onclick: async (e) => { await window.lt.call('set-name', name, null); e.target.closest('tr').remove(); } })));
   };
-  const entries = Object.entries(names);
+  const entries = Object.entries(names).filter(([n]) => n);
   const a = make('input', { type: 'text', placeholder: t('names.term') }), b = make('input', { type: 'text', placeholder: t('names.as') });
   const add = async () => { if (!a.value.trim() || !b.value.trim()) return; terms = [...terms, [a.value.trim(), b.value.trim()]]; await window.lt.call('set-terms', terms); a.blur(); b.blur(); renderNames({ game, names, terms }); };
   box.replaceChildren(
     make('div', {}, make('h2', { textContent: game || t('names.title') }), make('p', { className: 'small', textContent: t('names.about') })),
+    GENDERED.has(settings.target) ? make('table', {}, make('tr', {}, make('td', { textContent: t('names.you') }), make('td', {}, you))) : '',
     entries.length ? make('table', {}, ...entries.map(([n, v]) => row(n, v))) : make('p', { className: 'small', textContent: t('names.empty') }),
     make('h2', { textContent: t('names.terms') }),
     make('table', {}, ...terms.map(([x, y], i) => make('tr', {}, make('td', { textContent: x }), make('td', { textContent: y }), make('td', {}), make('td', {}, make('button', { className: 'quiet', textContent: '✕', onclick: async () => { terms = terms.filter((_, j) => j !== i); await window.lt.call('set-terms', terms); renderNames({ game, names, terms }); } })))),

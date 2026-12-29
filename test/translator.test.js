@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alreadyIn, fromLocale, script } from '../src/shared/languages.js';
-import { broken, dialogueMessages, readAnswer, signs, singlePrompt, tidy, unwrap } from '../src/shared/prompt.js';
-import { Translator } from '../src/main/translator.js';
+import { broken, calls, dialogueMessages, readAnswer, signs, singlePrompt, tidy, unwrap } from '../src/shared/prompt.js';
+import { mentions, Translator } from '../src/main/translator.js';
 
 /** Stands in for the model: answers from a table and keeps what it was asked. */
 function fakeEngine(answers) {
@@ -83,6 +83,18 @@ test('learns a name once, keeps context and reuses repeated lines', async () => 
   assert.equal(engine.asked[1].at(-1).content, '卡伦兹：');
   assert.equal((await t.line({ text: 'Done!', speaker: 'Kalenz' })).cached, true);
   assert.equal(engine.asked.length, 2);
+});
+
+test('after a correction by hand nothing old comes back from memory', async () => {
+  const answers = { 'Kalenz: Done!': '卡伦兹：完成了！' }, engine = fakeEngine(answers);
+  const t = new Translator(engine, { target: 'zh' });
+  await t.line({ text: 'Done!', speaker: 'Kalenz' });
+  t.names.set('Kalenz', { to: '凯伦斯', fixed: true });
+  t.corrected();
+  answers['Kalenz: Done!'] = '搞定了！';
+  const { text, name, cached } = await t.line({ text: 'Done!', speaker: 'Kalenz' });
+  assert.deepEqual([text, name, cached], ['搞定了！', '凯伦斯', undefined]);
+  assert.equal(engine.asked[1].at(-1).content, '凯伦斯：');
 });
 
 test('a cancelled line gives null and leaves no trace', async () => {
@@ -169,4 +181,91 @@ test('a better reading of the same line takes the place of the first one', async
   assert.deepEqual(t.history.map((h) => h.text), ['The ship sank.']);
   await t.line({ text: 'When?', corrects: true }); // nothing alike before it: nothing is taken back
   assert.equal(t.history.length, 2);
+});
+
+test('"Me" is put in front of the answer, but is nobody\'s name elsewhere', async () => {
+  const engine = fakeEngine({ 'Me: Good...': 'Хорошо...', 'Menu of the day': 'Меню дня', 'Ashes to Ash': 'Пепел Эшу' });
+  const t = new Translator(engine, { target: 'ru' });
+  assert.equal((await t.line({ text: 'Good...', speaker: 'Me' })).name, 'Я');
+  assert.equal(engine.asked[0].at(-1).content, 'Я:');
+  t.names.set('Ash', { to: 'Эш' });
+  await t.single('Menu of the day');
+  assert.ok(!engine.asked[1][0].content.includes('Reference'));
+  await t.single('Ashes to Ash');
+  assert.match(engine.asked[2][0].content, /Ash translates to Эш/);
+});
+
+test('names are looked for as whole words', () => {
+  assert.equal(mentions('Ashes to ashes', 'Ash'), false);
+  assert.equal(mentions('Ashes for Ash!', 'Ash'), true);
+  assert.equal(mentions('アッシュの家', 'アッシュ'), true);
+  assert.equal(mentions('', 'Ash'), false);
+});
+
+test('says who is spoken to where the language makes a difference', async () => {
+  const lines = { 'Tom: Hey.': 'Том: Привет.', 'Mara (to Tom): Hey, Tom.': 'Мара (Тому): Привет, Том.', 'Tom (to Mara): You were right.': 'Ты была права.', 'Ash (to Tom): Evening.': 'Эш: Добрый вечер.', 'Mara (to Tom): Tom, are you ready?': 'Том, ты готов?', 'Tom (to Mara): You were right. Again.': 'Ты была права. Опять.' };
+  const engine = fakeEngine(lines), t = new Translator(engine, { target: 'ru' });
+  await t.line({ text: 'Hey.', speaker: 'Tom' });
+  assert.equal((await t.line({ text: 'Hey, Tom.', speaker: 'Mara' })).text, 'Привет, Том.');
+  assert.equal(t.names.get('Mara').to, 'Мара', 'the listener is no part of the name');
+  assert.equal((await t.line({ text: 'You were right.', speaker: 'Tom' })).text, 'Ты была права.');
+  await t.line({ text: 'Evening.', speaker: 'Ash' });
+  assert.equal((await t.line({ text: 'Tom, are you ready?', speaker: 'Mara' })).text, 'Том, ты готов?', 'called by name');
+  assert.ok(engine.asked.at(-1).some((m) => m.content === 'Tom (to Mara): You were right.'), 'earlier lines stay as they were');
+  const zh = fakeEngine({ 'Tom: Hey.': '汤姆：嘿。', 'Mara: Hey.': '玛拉：嘿。', 'Tom: You were right.': '你说得对。' }), u = new Translator(zh, { target: 'zh' });
+  for (const [speaker, text] of [['Tom', 'Hey.'], ['Mara', 'Hey.'], ['Tom', 'You were right.']]) await u.line({ speaker, text });
+  assert.ok(!JSON.stringify(zh.asked).includes('(to'));
+});
+
+test('notices when somebody is called by name', () => {
+  assert.ok(calls('Ash, two of the usual.', 'Ash'));
+  assert.ok(calls('Good night, Ash!', 'Ash'));
+  assert.ok(calls('Wait. Gerrick, no!', 'Sir Gerrick'));
+  assert.ok(calls('アッシュさん、いつものを二つ。', 'アッシュ'));
+  assert.ok(!calls('Ash saw it herself.', 'Ash'));
+  assert.ok(!calls('Ashes, everywhere.', 'Ash'));
+});
+
+test('translates the names of people who are only talked about', async () => {
+  const engine = fakeEngine({ "Ash: Give it to Wren's Captain.": '阿什：把它交给Wren的船长。', 'Wren: Hello.': '雷恩：你好。', 'Ash: Where is Wren?': '雷恩在哪儿？', 'Ash: On Steam.': '在Steam上。', 'Steam: Hello.': 'Steam：你好。', 'Ash: Give it to Wren.': 'Ash: Gib es Wren.' });
+  const t = new Translator(engine, { target: 'zh' });
+  await t.line({ text: "Give it to Wren's Captain.", speaker: 'Ash' });
+  assert.equal(t.names.has('Wren'), false, 'not while somebody may be waiting');
+  await t.learnMentioned();
+  assert.equal(t.names.get('Wren').to, '雷恩');
+  assert.equal(t.names.has('Captain'), false, 'has been translated');
+  await t.line({ text: 'Where is Wren?', speaker: 'Ash' });
+  const asked = engine.asked.at(-1).map((m) => m.content).join('\n');
+  assert.match(asked, /Wren（雷恩）/);
+  assert.match(asked, /把它交给雷恩的船长/, 'earlier lines, too');
+  await t.line({ text: 'On Steam.', speaker: 'Ash' });
+  await t.learnMentioned();
+  assert.equal(t.names.has('Steam'), false, 'written like that in Chinese as well');
+  assert.equal(t.untranslated.size, 0, 'and not asked again');
+  const de = new Translator(engine, { target: 'de' });
+  await de.line({ text: 'Give it to Wren.', speaker: 'Ash' });
+  await de.learnMentioned();
+  assert.equal(de.names.has('Wren'), false, 'the same letters: nothing to do');
+});
+
+test('the main character has no name on the screen, but may be a woman', async () => {
+  const engine = fakeEngine({ 'I was so tired.': 'Я так устала.', 'Sylvie (to the narrator): You look tired.': 'Сильви: Ты выглядишь уставшей.', 'I was alone.': 'Я была одна.' });
+  const t = new Translator(engine, { target: 'ru' });
+  t.names.set('', { gender: 'f', fixed: true });
+  await t.line({ text: 'I was so tired.' });
+  assert.match(engine.asked.at(-1)[0].content, /I \(the narrator\): female/);
+  assert.equal((await t.line({ text: 'You look tired.', speaker: 'Sylvie' })).text, 'Ты выглядишь уставшей.');
+  await t.line({ text: 'I was alone.' });
+  assert.ok(!JSON.stringify(engine.asked.at(-1)).includes('()'), 'the empty name appears nowhere');
+
+  const me = fakeEngine({ 'Me: I was so tired.': 'Я: Я так устала.', 'Sylvie (to Me): You look tired.': 'Сильви: Ты выглядишь уставшей.' }), u = new Translator(me, { target: 'ru' });
+  u.names.set('', { gender: 'f', fixed: true });
+  await u.line({ text: 'I was so tired.', speaker: 'Me' });
+  assert.match(me.asked.at(-1)[0].content, /Me \(Я\): female/);
+  assert.equal((await u.line({ text: 'You look tired.', speaker: 'Sylvie' })).text, 'Ты выглядишь уставшей.');
+
+  const zh = fakeEngine({ 'I was so tired.': '我好累。' }), v = new Translator(zh, { target: 'zh' });
+  v.names.set('', { gender: 'f' });
+  await v.line({ text: 'I was so tired.' });
+  assert.ok(!zh.asked.at(-1)[0].content.includes('narrator'), 'makes no difference in Chinese');
 });

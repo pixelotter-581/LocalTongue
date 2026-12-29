@@ -1,16 +1,17 @@
 // Turns lines of a game into the player's language: context, names, repeats, and one queue so that
 // the newest line on screen never waits behind an old one.
 import { EventEmitter } from 'node:events';
-import { alreadyIn } from '../shared/languages.js';
+import { alreadyIn, script } from '../shared/languages.js';
 import { sameLine, similarity } from '../shared/layout.js';
-import { menuWord } from '../shared/menu.js';
-import { broken, dialogueMessages, readAnswer, signs, singlePrompt, tidy, unwrap } from '../shared/prompt.js';
+import { isPlayer, menuWord, speakerWord } from '../shared/menu.js';
+import { broken, calls, dialogueMessages, GENDERED, NARRATOR, readAnswer, signs, singlePrompt, tidy, unwrap } from '../shared/prompt.js';
 
 const SAMPLING = { temperature: 0.7, top_p: 0.6, top_k: 20, min_p: 0, repeat_penalty: 1.05 }; // from the model card
 const MAX_HISTORY = 14; // lines kept in the running conversation before it starts over...
 const MAX_TOKENS = 1000; // ...or roughly this much text...
 const KEEP_HISTORY = 4; // ...with this many
 const CAST = 12; // people listed at the top of the conversation
+const OTHER_LETTERS = new Set(['zh', 'zh-TW', 'ja', 'ko', 'ru', 'uk', 'ar', 'th']); // languages that write foreign names in their own letters
 
 /** Rough length of a text for the model: a token per character in Chinese, Japanese and Korean, one per 3.5 elsewhere. */
 const tokens = (s) => { const wide = s.match(/[\u1100-\u11ff\u3040-\u9fff\uac00-\ud7af\uff00-\uffef]/g)?.length ?? 0; return wide + (s.length - wide) / 3.5; };
@@ -18,6 +19,15 @@ const tokens = (s) => { const wide = s.match(/[\u1100-\u11ff\u3040-\u9fff\uac00-
 const SMALL = 'ァィゥェォッャュョヮ', LARGE = 'アイウエオツヤユヨワ';
 /** What two spellings have in common that text recognition easily confuses: accents, small kana, l and I and 1, O and 0. */
 export const fold = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/[ァィゥェォッャュョヮ]/g, (c) => LARGE[SMALL.indexOf(c)]).replace(/[1l|]/g, 'I').replace(/0/g, 'O').toLowerCase();
+
+/** Is this name or term in the text? "Ash" is not in "Ashes", but Chinese and Japanese have no spaces to go by. */
+export function mentions(text, name) {
+  for (let i = text.indexOf(name); name && i >= 0; i = text.indexOf(name, i + 1)) {
+    const inWord = (a, b) => /[\p{L}\p{M}\p{N}]/u.test(a) && /[\p{L}\p{M}\p{N}]/u.test(b) && ![a, b].some((c) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(c));
+    if (!inWord(text[i - 1] ?? ' ', name[0]) && !inWord(name.at(-1), text[i + name.length] ?? ' ')) return true;
+  }
+  return false;
+}
 
 export class Translator extends EventEmitter {
   /** @param {{ stream: (messages, options) => AsyncIterable<string> }} engine */
@@ -36,13 +46,18 @@ export class Translator extends EventEmitter {
     this.history = [];
     this.cast = null;
     this.words = new Map(); // words that may be names, as spelled in the dialogue
+    this.untranslated = new Set(); // names the model has left in Latin letters
+    this.study?.abort();
     this.game = game;
     this.names = names;
     this.terms = terms;
   }
 
-  /** Start over at the next line: a name or a term has been changed by hand. */
+  /** Start over at the next line. */
   forget() { this.history = []; this.cast = null; }
+
+  /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
+  corrected() { this.forget(); this.cache.clear(); }
 
   /** A small label is misread more easily than a whole line. If the same name has been seen in a likely spelling, use that. */
   #spelled(name) {
@@ -66,14 +81,64 @@ export class Translator extends EventEmitter {
    */
   #people() {
     if (!this.cast || !this.history.length) {
-      const lately = this.history.map((h) => h.speaker);
-      this.cast = [...this.names].filter(([, v]) => v.to || v.gender).map(([name, v]) => ({ name, ...v }))
-        .sort((a, b) => lately.lastIndexOf(b.name) - lately.lastIndexOf(a.name)).slice(0, CAST);
+      const lately = (name) => this.history.findLastIndex((h) => h.speaker === name || mentions(h.text, name));
+      const you = this.#you(), main = !you ? [] : [{ name: `I (${NARRATOR})`, gender: you }, ...[...this.names].filter(([name]) => isPlayer(name, this.source)).map(([name, v]) => ({ name, to: v.to, gender: you }))];
+      const others = [...this.names].filter(([name, v]) => name && (v.to || v.gender) && !this.#nameless(name)).map(([name, v]) => ({ name, ...v }))
+        .map((p) => ({ ...p, seen: lately(p.name) })).sort((a, b) => b.seen - a.seen).slice(0, CAST);
+      this.cast = [...main, ...others];
     }
     return this.cast;
   }
 
+  /**
+   * Is the player's own character a woman or a man? The player says so once for each game; it is kept under the empty
+   * name, because this character often speaks without one. Asked only where "I was tired" depends on it.
+   */
+  #you() { return GENDERED.has(this.target) ? this.names.get('')?.gender || [...this.names].find(([n, v]) => v.gender && isPlayer(n, this.source))?.[1].gender : undefined; }
+
+  /** "Me" and "You" stand in front of their lines, but are nobody's name in what the others say. */
+  #nameless(name) { return Boolean(speakerWord(name, this.target, this.source)); }
+
+  /**
+   * Who is spoken to? Whoever is called by name, otherwise the last of the others who said something. In the scenes of
+   * Battle for Wesnoth that is right for 94 lines of 100. Without it the model takes everybody for a man, or everybody for a woman.
+   */
+  #listener(speaker, text) {
+    if (!GENDERED.has(this.target) || !speaker) return '';
+    const called = [...this.names.keys()].find((n) => n && n !== speaker && calls(text, n));
+    if (called) return called;
+    const other = this.history.slice(-6).findLast((h) => h.speaker !== speaker && (h.speaker || this.#you()));
+    return other ? other.speaker || NARRATOR : '';
+  }
+
   #script(line) { return dialogueMessages({ target: this.target, history: this.history, names: this.names, people: this.#people(), terms: this.terms, game: this.game, ...line }); }
+
+  /** "Give it to Wren." - "把它交给Wren。" Somebody who is only talked about keeps the Latin letters in the middle of a Chinese sentence. */
+  #noteUntranslated(text, out) {
+    if (!OTHER_LETTERS.has(this.target)) return;
+    for (const [word] of text.matchAll(/(?<!\p{L})\p{Lu}(?=\p{L}*\p{Ll})\p{L}{2,}/gu)) if (mentions(out, word) && !this.names.get(word)?.to && !this.#nameless(word)) this.untranslated.add(word);
+  }
+
+  /** So such a name is translated once on its own, while nobody is waiting, and the conversation goes on with it. */
+  async learnMentioned() {
+    const [word] = this.untranslated;
+    if (!word || this.study) return;
+    const stop = this.study = new AbortController();
+    try {
+      let answer = '';
+      for await (const piece of this.engine.stream([{ role: 'user', content: singlePrompt(`${word}: Hello.`, this.target) }], { ...SAMPLING, temperature: 0, max_tokens: 40, signal: stop.signal, slot: 1 })) answer += piece;
+      const { name } = readAnswer(answer, { speaker: word });
+      if (stop.signal.aborted) return;
+      this.untranslated.delete(word);
+      if (!name || script(name) === 'latin') return;
+      this.#learnName(word, name);
+      const to = this.names.get(word).to;
+      if (!this.history.some((h) => mentions(h.text, word))) return;
+      this.cast = null;
+      this.history = this.history.slice(-KEEP_HISTORY).map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
+      await this.prepare();
+    } catch { /* another time */ } finally { if (this.study === stop) this.study = null; }
+  }
 
   /**
    * Let the engine read the instruction and the earlier lines while nobody is waiting, so that the next
@@ -118,20 +183,22 @@ export class Translator extends EventEmitter {
     text = bare.text;
     if (corrects && this.history.length && similarity(this.history.at(-1).text, text) > 0.6) this.history.pop();
     this.preparing?.abort();
+    this.study?.abort();
     speaker = this.#spelled(speaker);
     this.#noteWords(text);
     if (alreadyIn(text, this.target, this.source)) return { text: whole, speaker, name: speaker, same: true, ms: 0 };
-    const key = this.#key('line', speaker, text);
+    this.#learnName(speaker, speakerWord(speaker, this.target, this.source));
+    const to = this.#listener(speaker, text), key = this.#key('line', `${speaker}>${to}`, text);
     const hit = this.cache.get(key);
     if (hit) {
       this.#remember(key, hit);
-      this.#addHistory(speaker, text, hit);
+      this.#addHistory(speaker, to, text, hit);
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };
     }
-    const { messages, prefix } = this.#script({ text, speaker });
+    const { messages, prefix } = this.#script({ text, speaker, to });
     const firstName = speaker && !prefix;
     let answer = '';
-    const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', prefix });
+    const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
     try {
       for await (const piece of this.engine.stream(messages, { ...SAMPLING, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
         answer += piece;
@@ -153,7 +220,8 @@ export class Translator extends EventEmitter {
       if (out === null) return null;
     } else if (firstName) this.#learnName(speaker, name);
     this.#remember(key, out);
-    this.#addHistory(speaker, text, out);
+    this.#noteUntranslated(text, out);
+    this.#addHistory(speaker, to, text, out);
     return { text: left + out + right, speaker, name: this.names.get(speaker)?.to ?? speaker, ms: performance.now() - started };
   }
 
@@ -170,10 +238,10 @@ export class Translator extends EventEmitter {
     const key = this.#key('single', '', text), bare = unwrap(text), [left, right] = signs(bare, this.target);
     const hit = this.cache.get(key);
     if (hit) return hit;
-    const terms = [...this.terms, ...[...this.names].filter(([n, v]) => v.to && v.to !== n && text.includes(n)).map(([n, v]) => [n, v.to])];
+    const terms = [...this.terms, ...[...this.names].filter(([n, v]) => v.to && v.to !== n && !this.#nameless(n)).map(([n, v]) => [n, v.to])].filter(([n]) => mentions(text, n));
     let answer = '';
     try {
-      const messages = [{ role: 'user', content: singlePrompt(bare.text, this.target, terms.filter(([a]) => text.includes(a))) }];
+      const messages = [{ role: 'user', content: singlePrompt(bare.text, this.target, terms) }];
       for await (const piece of this.engine.stream(messages, { ...SAMPLING, max_tokens: Math.min(600, 48 + text.length * 2), signal, slot })) answer += piece;
     } catch (e) {
       if (signal?.aborted) return null;
@@ -187,11 +255,11 @@ export class Translator extends EventEmitter {
     return out;
   }
 
-  #addHistory(speaker, text, translation) {
+  #addHistory(speaker, to, text, translation) {
     const last = this.history.at(-1);
     if (last && last.speaker === speaker && sameLine(last.text, text)) return;
     if (last && last.speaker === speaker && text.length > last.text.length && text.startsWith(last.text)) this.history.pop(); // the rest of a line that paused halfway
-    this.history.push({ speaker, text, translation });
+    this.history.push({ speaker, to, text, translation });
     // Starting over costs one longer reading, so it happens rarely and drops a lot at once.
     if (this.history.length > MAX_HISTORY || this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0) > MAX_TOKENS) {
       this.cast = null;

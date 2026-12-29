@@ -4,7 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languages.js';
+import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, similarity } from '../shared/layout.js';
+import { menuWord } from '../shared/menu.js';
 import { normalSpeed } from './speed.js';
 import { inventedSpeech, speakingTime } from '../shared/segmenter.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
@@ -109,7 +111,7 @@ function clearDialogue() {
 }
 
 async function onText(event) {
-  if (event.type !== 'line') { clearDialogue(); return; }
+  if (event.type !== 'line') { timing('away'); clearDialogue(); return; }
   timing('settled', { text: event.text, ocr: Math.round(event.ms) });
   // A second look at the same line: what is shown stays until the better translation is complete.
   const quietly = event.corrects && current?.done;
@@ -126,21 +128,26 @@ async function onText(event) {
     if (out.same) { dialogueOverlay.send('dialogue', null); return; }
     show(out.text, out.name);
     addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
+    translator.learnMentioned();
   } catch (e) { update({ error: String(e.message ?? e) }); }
 }
 
-let sizes = [];
 /** Rows are measured a little differently each time. The middle of the last few keeps the type the same size from line to line. */
-function usualSize(s) {
-  if (sizes.length > 2 && sizes.slice(-2).every((o) => Math.abs(o - s) < 0.1 * s)) sizes = sizes.slice(-2); // really another size
-  sizes = [...sizes, s].slice(-7);
-  return [...sizes].sort((a, b) => a - b)[sizes.length >> 1];
+function steadied() {
+  let last = [];
+  return (s) => {
+    if (last.length > 2 && last.slice(-2).every((o) => Math.abs(o - s) < 0.1 * s)) last = last.slice(-2); // really another size
+    last = [...last, s].slice(-7);
+    return [...last].sort((a, b) => a - b)[last.length >> 1];
+  };
 }
+let usualSize = steadied(), usualName = steadied(); // begin afresh with every frame
 
 /** From the framed area's pixels to the overlay window's own coordinates. */
 async function drawDialogue(me, text, name) {
   const { event } = me;
   me.type ??= usualSize(event.size);
+  me.nameType ??= event.nameSize ? usualName(event.nameSize / event.size) : 1;
   const region = settings.get('region');
   const d = displayById(region.displayId).bounds;
   const r = { x: d.x + region.x * d.width, y: d.y + region.y * d.height, width: region.w * d.width, height: region.h * d.height };
@@ -152,10 +159,13 @@ async function drawDialogue(me, text, name) {
   await dialogueOverlay.place(o);
   if (current !== me) return;
   const lang = target();
+  // The picture behind the text goes along once; the words that arrive after that need only the text.
+  const patch = !me.drawn && event.patch ? { ...event.patch, ...place(event.patch) } : null;
+  me.drawn = true;
   dialogueOverlay.send('dialogue', {
-    id: me.id, text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, window: { width: o.width, height: o.height },
+    id: me.id, text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
-    color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang, rtl: LANGUAGES[lang].rtl,
+    patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang, rtl: LANGUAGES[lang].rtl,
   });
 }
 
@@ -188,8 +198,9 @@ async function frameText() {
   picking = null;
   if (!w.isDestroyed()) w.destroy();
   if (!area) return;
-  settings.set({ region: { displayId: display.id, ...area } });
-  sizes = [];
+  settings.set({ region: { displayId: display.id, ...area, game: windows[0] ?? '' } });
+  usualSize = steadied();
+  usualName = steadied();
   openGame(windows[0] ?? '');
   setWatching(true);
   // A notification may have been in front of the game. It will be gone soon, the game will not.
@@ -232,7 +243,7 @@ function renameGame(name) {
   const learned = translator.names, games = { ...settings.get('games') };
   const known = games[name]?.names?.[target()] ?? {};
   delete games[state.game];
-  settings.set({ games });
+  settings.set({ games, region: { ...settings.get('region'), game: name } });
   update({ game: name });
   translator.names = new Map([...Object.entries(known), ...learned]);
   saveGame();
@@ -240,8 +251,10 @@ function renameGame(name) {
 }
 
 function loadNames() {
-  const known = settings.get('games')[state.game] ?? {};
-  translator.reset({ names: new Map(Object.entries(known.names?.[target()] ?? {})), terms: known.terms?.[target()] ?? [] });
+  const known = settings.get('games')[state.game] ?? {}, names = { ...known.names?.[target()] };
+  // Who is a woman stays true when the player changes the language.
+  for (const other of Object.values(known.names ?? {})) for (const [n, { gender }] of Object.entries(other)) if (gender && !names[n]?.fixed) names[n] = { ...names[n], gender: names[n]?.gender ?? gender };
+  translator.reset({ names: new Map(Object.entries(names)), terms: known.terms?.[target()] ?? [] });
   sendNames();
 }
 
@@ -252,6 +265,13 @@ function saveGame() {
   settings.set({ games });
 }
 translator.on('name', () => { saveGame(); sendNames(); });
+
+/** Names or terms have been changed by hand. The line on display is translated once more, so the player sees what it does. */
+function corrected() {
+  translator.corrected();
+  saveGame();
+  if (current?.done) onText({ ...current.event, corrects: true });
+}
 const sendNames = () => ui && !ui.isDestroyed() && ui.webContents.send('lt:names', { game: state.game, names: Object.fromEntries(translator.names), terms: translator.terms });
 
 // ---------------------------------------------------------------- voices
@@ -286,13 +306,17 @@ function onSpeech({ wav, ms, prob }) {
     timing('heard', { text, ms: Math.round(performance.now() - heardAt), length: Math.round(ms), prob });
     if (inventedSpeech(text, ms) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
     const id = ++voiceId;
-    const show = (translation, final) => drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
+    let started = false;
+    const show = (translation, final) => {
+      if (!started) { started = true; timing('subtitle starts', { text: translation, ms: Math.round(performance.now() - heardAt) }); }
+      return drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
+    };
     const out = await translator.line({ text, onText: (x) => show(x, false) });
     if (!out || !state.voices) return;
     timing('subtitle', { text: out.text, ms: Math.round(performance.now() - heardAt) });
     show(out.text, true);
     addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - heardAt });
-  }).catch((e) => update({ error: String(e.message ?? e) })).finally(() => { pending--; });
+  }).catch((e) => { voiceOverlay.send('subtitle', null); update({ error: String(e.message ?? e) }); }).finally(() => { pending--; }); // no half sentence stays behind
 }
 
 async function drawSubtitle(data) {
@@ -339,6 +363,8 @@ async function readWholeScreen() {
     const k = display.bounds.width / width;
     const texts = readScreen(lines, height, width), source = sourceOf(texts.map((b) => b.text));
     const blocks = texts.filter((b) => !alreadyIn(b.text, target(), source));
+    // One word from the table may be anything, such as a window in a room. Two of them make a menu.
+    const menu = texts.filter((b) => menuWord(b.text, target(), source)).length > 1;
     timing('screen', { blocks: blocks.length });
     if (!blocks.length) { closeScreen(); note(say('screen.nothing')); return; }
     await screenOverlay.place(display.bounds);
@@ -347,10 +373,11 @@ async function readWholeScreen() {
     const todo = blocks.sort((p, q) => (q.lineHeight > 1.5 * p.lineHeight) - (p.lineHeight > 1.5 * q.lineHeight) || p.y - q.y).slice(0, 80);
     const next = async (slot) => {
       for (let b = todo.shift(); b && !stop.signal.aborted; b = todo.shift()) {
-        const text = await translator.single(b.text, { signal: stop.signal, slot, menu: true, source });
+        const text = await translator.single(b.text, { signal: stop.signal, slot, menu: menu || /\S\s\S/.test(b.text), source });
         if (text === null) return;
         if (text === b.text) continue;
-        done.push({ x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k, lineHeight: b.lineHeight * k, type: b.size * k, lines: b.lines, text, color: b.color, centred: b.centred, roomLeft: b.roomLeft === null ? null : b.roomLeft * k, roomRight: b.roomRight === null ? null : b.roomRight * k });
+        const p = b.color.tight || b.color.spread < 3 ? null : withoutLetters({ data, width, height }, [b], b.lineHeight);
+        done.push({ patch: p && { ...p, x: p.x * k, y: p.y * k, w: p.w * k, h: p.h * k }, x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k, lineHeight: b.lineHeight * k, type: b.size * k, lines: b.lines, text, color: b.color, centred: b.centred, roomLeft: b.roomLeft === null ? null : b.roomLeft * k, roomRight: b.roomRight === null ? null : b.roomRight * k });
         screenOverlay.send('screen', { blocks: done, width: display.bounds.width, style: settings.get('style'), size: settings.get('textSize'), lang: target() });
       }
     };
@@ -500,10 +527,9 @@ const CALLS = {
   'set-name': (name, value) => {
     if (value === null) translator.names.delete(name);
     else translator.names.set(name, { to: String(value.to ?? '').slice(0, 40), gender: ['m', 'f'].includes(value.gender) ? value.gender : undefined, fixed: true });
-    translator.forget();
-    saveGame();
+    corrected();
   },
-  'set-terms': (terms) => { translator.terms = terms.filter((x) => Array.isArray(x) && x[0] && x[1]).slice(0, 200).map(([a, b]) => [String(a).slice(0, 60), String(b).slice(0, 60)]); translator.forget(); saveGame(); },
+  'set-terms': (terms) => { translator.terms = terms.filter((x) => Array.isArray(x) && x[0] && x[1]).slice(0, 200).map(([a, b]) => [String(a).slice(0, 60), String(b).slice(0, 60)]); corrected(); },
   copy: (text) => clipboard.writeText(String(text)),
   'clear-transcript': () => transcript.clear(),
   'dismiss-error': () => update({ error: '' }),
@@ -548,6 +574,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(contents === capture?.webContents && ['media', 'display-capture'].includes(permission)));
 
   translator.setTarget(target());
+  openGame(settings.get('region')?.game ?? ''); // the frame of the last time is still there, and so are the names
   for (const id of Object.keys(MODELS)) state.models[id] = (await store.missing(id)).length === 0;
 
   ui = createMainWindow(path.join(ROOT, 'assets', 'icon.ico'));

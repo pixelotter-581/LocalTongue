@@ -1,5 +1,8 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; cursor: default; user-select: none; }
 
+/* The game's picture without its letters, a little coarser than the screen, lies under all texts. */
+#backs canvas { position: absolute; }
+
 /* A translation laid over the original text. */
 .patch { position: absolute; box-sizing: border-box; border-radius: 6px; overflow: hidden; animation: appear 90ms ease-out; }
 .patch .name { font-weight: 700; white-space: nowrap; }

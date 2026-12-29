@@ -178,11 +178,15 @@ export function typeSize(img, box, { fg, bg }, text) {
     rows.push(n);
   }
   const most = [...rows].sort((a, b) => b - a)[2] ?? 0;
-  const span = (share) => { const a = rows.findIndex((n) => n && n >= share * most); return a < 0 ? 0 : rows.findLastIndex((n) => n && n >= share * most) - a + 1; };
   const letters = text.replace(/[^\p{L}\p{N}]/gu, ''), small = letters.match(/\p{Ll}/gu)?.length ?? 0;
+  // From the fullest row outwards until there is nothing for a while: what comes then is an accent, a line, or something else in that colour.
+  const peak = rows.indexOf(Math.max(...rows)), apart = (HAN.test(letters) || KANA.test(letters) || HANGUL.test(letters) ? 0.2 : /[\p{Lu}\p{N}bdfhklt]/u.test(letters) ? 0.07 : 0.15) * box.h;
+  const reach = (step) => { let last = peak; for (let i = peak + step, gap = 0; i in rows && gap <= apart; i += step) if (rows[i] && rows[i] >= 0.03 * most) { last = i; gap = 0; } else gap++; return last; };
+  const from = reach(-1), body = rows.slice(from, reach(1) + 1);
+  const span = (share) => body.findLastIndex((n) => n >= share * most) - body.findIndex((n) => n >= share * most) + 1;
   // Chinese characters and Korean letters fill nearly the whole height, kana four fifths of it. Others are measured from top to bottom, and where
   // there are many small letters, by the clear band as high as an x, unless capitals or something behind the text widen it.
-  const whole = HAN.test(letters) ? span(0.08) / 0.9 : KANA.test(letters) ? span(0.08) / 0.8 : HANGUL.test(letters) ? span(0.08) / 0.96 : span(0.03) / ((TALL.test(letters) ? 0.72 : 0.52) + (DEEP.test(text) ? 0.21 : 0));
+  const whole = HAN.test(letters) ? span(0.08) / 0.9 : KANA.test(letters) ? span(0.08) / 0.8 : HANGUL.test(letters) ? span(0.08) / 0.96 : span(0.03) / ((TALL.test(letters) ? 0.72 : 0.52) + (DEEP.test(text) ? 0.21 : 0) + (/\p{Lu}[\u0300-\u030c]/u.test(letters.normalize('NFD')) ? 0.2 : 0)); // Č, É
   const band = small >= 10 ? span(0.5) / 0.52 : 0;
   const size = band && band < 1.33 * whole ? band : whole;
   return size > 0.45 * box.h && size < 1.15 * box.h ? size : 0;
@@ -214,6 +218,18 @@ export function ink(img, colours, w, h) {
   return out;
 }
 
+/** The picture with nothing in it but what has the colour of the text: light letters on an even dark ground. */
+export function onlyInk({ data, width, height }, colours) {
+  const out = new Uint8ClampedArray(data.length).fill(255);
+  const cs = colours.map(({ fg, contrast }) => [...fg, Math.max(30, Math.min(110, contrast * 0.6))]);
+  for (let i = 0; i < data.length; i += 4) {
+    let v = 0;
+    for (const [r, g, b, reach] of cs) v = Math.max(v, 1 - Math.max(Math.abs(data[i] - r), Math.abs(data[i + 1] - g), Math.abs(data[i + 2] - b)) / reach);
+    out[i] = out[i + 1] = out[i + 2] = 30 + 225 * v;
+  }
+  return { data: out, width, height };
+}
+
 /**
  * Do two pictures show the same letters inside this box? Every second pixel is compared: has it the colour
  * of the text in both, or in neither? The differences are counted in cells half a line wide, so that a
@@ -235,4 +251,41 @@ export function sameLetters(a, b, box, color) {
     }
   }
   return other.every((n, c) => n <= all[c] * 0.09);
+}
+
+/** Stricter, and without knowing the colour of the text, which is hard to measure on two thin letters: has hardly a pixel changed? */
+export function stillThere(a, b, box) {
+  if (a.width !== b.width || a.height !== b.height) return false;
+  const x0 = Math.max(0, Math.floor(box.x)), x1 = Math.min(a.width, Math.ceil(box.x + box.w)), y0 = Math.max(0, Math.floor(box.y)), y1 = Math.min(a.height, Math.ceil(box.y + box.h));
+  let other = 0;
+  for (let y = y0; y < y1; y++) for (let x = x0, i = (y * a.width + x0) * 4; x < x1; x++, i += 4) if (Math.abs(a.data[i] - b.data[i]) > 40 || Math.abs(a.data[i + 1] - b.data[i + 1]) > 40 || Math.abs(a.data[i + 2] - b.data[i + 2]) > 40) other++;
+  return other < 0.01 * (x1 - x0) * (y1 - y0);
+}
+
+/**
+ * Is there another letter right beside the box, in the colour of the text? Then returns the box with that letter, else null.
+ * @param {number} side  -1 looks to the left, 1 to the right  @param {number} room  pixels up to the next box
+ */
+export function widen(img, box, { fg, contrast }, side, room = Infinity) {
+  const { data, width, height } = img, t = Math.max(18, Math.min(60, contrast * 0.35)), { h } = box;
+  const y0 = Math.max(0, Math.round(box.y + 0.08 * h)), y1 = Math.min(height, Math.round(box.y + 0.92 * h));
+  const from = side < 0 ? Math.round(box.x) - 1 : Math.round(box.x + box.w), span = Math.round(Math.min(1.2 * h, room));
+  const above = Math.max(0, Math.round(box.y - 0.3 * h)), below = Math.min(height, Math.round(box.y + 1.3 * h));
+  const inked = (x, from, to) => { let n = 0; for (let y = from, i = (from * width + x) * 4; y < to; y++, i += width * 4) n += Math.abs(data[i] - fg[0]) <= t && Math.abs(data[i + 1] - fg[1]) <= t && Math.abs(data[i + 2] - fg[2]) <= t; return n; };
+  let first = -1, last = -1, count = 0, top = y1, bottom = y0;
+  for (let k = 0; k < span; k++) {
+    const x = from + side * k;
+    if (x < 0 || x >= width) break;
+    if (inked(x, above, below) === below - above) break; // runs on above and below the row: the border of the window
+    let n = 0;
+    for (let y = y0, i = (y0 * width + x) * 4; y < y1; y++, i += width * 4) {
+      if (Math.abs(data[i] - fg[0]) > t || Math.abs(data[i + 1] - fg[1]) > t || Math.abs(data[i + 2] - fg[2]) > t) continue;
+      n++; top = Math.min(top, y); bottom = Math.max(bottom, y);
+    }
+    if (n) { if (first < 0) first = k; last = k; count += n; } else if (last >= 0 && k - last > 0.32 * h) break; // in pixel fonts a narrow letter has wide gaps on both sides
+  }
+  // The sign for the next page is smaller than a letter, and what runs on without an end is a frame.
+  if (first < 0 || last >= 1.15 * h || Math.max(last - first, bottom - top) < 0.35 * h || count < 0.015 * h * h) return null;
+  const more = Math.min(last + 1 + 0.12 * h, room), x = side < 0 ? Math.max(0, box.x - more) : box.x;
+  return { ...box, x, w: side < 0 ? box.x + box.w - x : Math.min(width - x, box.w + more) };
 }

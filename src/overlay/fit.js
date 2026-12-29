@@ -8,12 +8,17 @@ export function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-/** Colours for the patch: the game's own if they are even and readable, otherwise a dark plate. */
-export function colours(color, style) {
-  if (style === 'plate' || !color || color.spread > EVEN) return { bg: [14, 15, 20], fg: [255, 255, 255], alpha: 0.95, plate: true };
+/**
+ * Colours for the patch: the game's own if they are even and readable, otherwise a dark plate.
+ * @param {boolean} [bare]  the game's own picture lies behind the text, so no plate is needed
+ */
+export function colours(color, style, bare = false) {
+  if (style === 'plate' || !color || (color.spread > EVEN && !bare)) return { bg: [14, 15, 20], fg: [255, 255, 255], alpha: 0.95, plate: true };
   let { fg } = color;
   if (contrast(fg, color.bg) < 3.2) fg = contrast([255, 255, 255], color.bg) > contrast([18, 18, 22], color.bg) ? [255, 255, 255] : [18, 18, 22];
-  return { bg: color.bg, fg, alpha: 1, plate: false };
+  // A soft edge in the opposite tone keeps the letters apart from an uneven picture.
+  const edge = !bare || color.spread < 4 ? '' : contrast(fg, [0, 0, 0]) > 4.5 ? '0 0 .08em #000a, 0 .03em .22em #000b' : '0 0 .08em #fffa, 0 0 .22em #fffb';
+  return { bg: color.bg, fg, alpha: bare ? 0 : 1, plate: false, edge };
 }
 
 /** Largest font size between min and start at which measure(size) still fits into the height. */

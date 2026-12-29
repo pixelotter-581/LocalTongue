@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { menuTable, menuWord } from '../src/shared/menu.js';
+import { menuTable, menuWord, speakerTable, speakerWord } from '../src/shared/menu.js';
 import { alreadyIn, guessSource, LANGUAGES } from '../src/shared/languages.js';
 
 test('every meaning has a word in every language', () => {
-  for (const row of menuTable.ROWS) {
+  for (const row of [...menuTable.ROWS, ...speakerTable.ROWS]) {
     assert.equal(row.length, menuTable.ORDER.length, row[0][0]);
     for (const spellings of row) for (const s of spellings) assert.ok(s && s === s.trim(), `${row[0][0]}: "${s}"`);
   }
@@ -31,6 +31,17 @@ test('what is not in the table, or could mean something else, is left to the mod
   assert.equal(menuWord('NEW GAME', 'zh', 'ja'), '新游戏', 'English words in a Japanese game');
 });
 
+test('a speaker who is only called "me"', () => {
+  assert.equal(speakerWord('Me', 'ru'), 'Я');
+  assert.equal(speakerWord('僕', 'en', 'ja'), 'Me');
+  assert.equal(speakerWord('나', 'zh', 'ko'), '我');
+  assert.equal(speakerWord('Ich', 'en', 'de'), 'Me');
+  assert.equal(speakerWord('Io', 'zh', 'en'), '', 'a name');
+  assert.equal(speakerWord('Io', 'zh', 'it'), '我');
+  assert.equal(speakerWord('Sylvie', 'ru'), '');
+  assert.equal(speakerWord('Me', 'nl'), '', 'not in the table');
+});
+
 test('words in Chinese characters belong to the language of the rest of the game', () => {
   assert.equal(guessSource(['設定', '装備', 'つづきから', '終了']), 'ja');
   assert.equal(guessSource(['设置', '装备', '继续']), 'zh');
@@ -39,4 +50,14 @@ test('words in Chinese characters belong to the language of the rest of the game
   assert.equal(alreadyIn('終了', 'zh'), true);
   assert.equal(alreadyIn('終了', 'zh', 'ja'), false);
   assert.equal(alreadyIn('120', 'zh', 'ja'), true);
+});
+
+test('knows the languages in a list of languages', () => {
+  assert.equal(menuWord('Dansk', 'ru'), 'Датский');
+  assert.equal(menuWord('Français', 'zh'), '法语');
+  assert.equal(menuWord('简体中文', 'zh-TW'), '簡體中文');
+  assert.equal(menuWord('Português do Brasil', 'de'), 'Portugiesisch (Brasilien)');
+  assert.equal(menuWord('Bahasa Melayu', 'tr'), 'Malayca', 'also into languages that the table does not have');
+  assert.equal(menuWord('ENGLISH', 'de'), 'ENGLISCH');
+  assert.equal(menuWord('Danish pastry', 'ru'), '');
 });

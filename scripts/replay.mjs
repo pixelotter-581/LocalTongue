@@ -7,7 +7,8 @@ import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import * as ort from 'onnxruntime-node';
 import { Ocr } from '../src/worker/ocr.js';
-import { describe, sameLine } from '../src/shared/layout.js';
+import { BoxReader } from '../src/worker/reader.js';
+import { sameLine, similarity } from '../src/shared/layout.js';
 import { Watcher } from '../src/shared/watch.js';
 
 const READING = 120; // ms that a reading is taken to last
@@ -18,7 +19,8 @@ const settled = () => new Promise((r) => setImmediate(r));
 async function replay(dir) {
   const names = (await readdir(dir)).filter((f) => f.endsWith('.z')).sort();
   const log = (await readFile(path.join(dir, 'log.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l)).filter((e) => e.name === 'line');
-  let now = 0, waiting = null, reads = 0, again = 0, looks = 0, known = '', before = null, skipped = false;
+  let now = 0, waiting = null, reads = 0, again = 0, looks = 0, skipped = false;
+  const reader = new BoxReader(ocr);
   const events = [];
   const watcher = new Watcher({
     clock: () => now,
@@ -30,14 +32,12 @@ async function replay(dir) {
     now = at;
     if (waiting && now >= waiting.at) {
       const { image, afresh, resolve } = waiting;
-      if (afresh) { before = null; again++; }
+      if (afresh) again++;
       waiting = null; reads++;
-      const { lines, recogniser } = await ocr.read(image, { recogniser: known || 'auto', before, textHeight: before?.textHeight });
-      if (lines.length) known = recogniser;
-      before = { image, lines, textHeight: lines.map((l) => l.h).sort((p, q) => p - q)[0] ?? before?.textHeight ?? 0 };
-      const found = describe(lines);
+      const found = await reader.read(image, { afresh });
+      if (process.argv.includes('--rows')) console.log(`${(now / 1000).toFixed(2)} ${reader.before.lines.map((l) => `[${[l.x, l.y, l.w, l.h].map(Math.round)}|${l.conf.toFixed(2)}] ${l.text}`).join('  ')}`);
       if (process.argv.includes('--all')) events.push({ at: now, type: afresh ? 'look' : 'read', conf: found.conf, speaker: found.speaker, text: found.text, colours: found.colours.map((c) => c.fg.join()).join(' ') });
-      resolve({ ...found, width: image.width, height: image.height });
+      resolve(found);
       await settled();
     }
     if (watcher.quiet && (skipped = !skipped)) continue; // as in src/capture/capture.js
@@ -47,15 +47,18 @@ async function replay(dir) {
     await settled();
   }
   const said = events.filter((e) => e.type === 'line');
-  let good = 0, early = 0, corrected = 0; const delays = [], wrong = [];
+  let good = 0, early = 0, corrected = 0; const late = 280; const delays = [], wrong = [];
   log.forEach((line, n) => {
-    // A line is on the screen from its first letter (45 letters a second are typed) until the first letter of the next.
-    const start = (l) => l.at - (l.text.length / 45) * 1000;
-    const mine = said.filter((e) => e.at > start(line) + 60 && e.at < (log[n + 1] ? start(log[n + 1]) + 60 : Infinity)), last = mine.at(-1);
+    // A line is on the screen from its first letter (45 letters a second are typed) until the first letter of the next;
+    // what is reported a moment after that still belongs to it.
+    const start = (l) => l.began ?? l.at - (l.text.length / 45) * 1000;
+    const mine = said.filter((e) => e.at > start(line) + late && e.at < (log[n + 1] ? start(log[n + 1]) + late : Infinity));
+    // Something may have been shown in between that is not in the log, such as the question above a choice.
+    const last = mine.findLast((e) => similarity(e.text, line.text) >= 0.5) ?? mine.at(-1);
     const letters = (s) => s.replace(/[^\p{L}\p{N}]/gu, ''), right = mine.find((e) => sameLine(e.text, line.text) && e.speaker === line.speaker);
     if (right) delays.push(right.at - line.at);
-    const exact = (e) => e && letters(e.text) === letters(line.text) && e.speaker === line.speaker;
-    if (exact(last)) { good++; if (last.corrects) corrected++; }
+    const exact = (e) => (!letters(line.text) ? !e : e && letters(e.text) === letters(line.text) && e.speaker === line.speaker); // of a mere "……" nothing should be reported
+    if (exact(last)) { good++; if (last?.corrects) corrected++; }
     if (!exact(last) || mine.length > 1) wrong.push({ shown: `${line.speaker}: ${line.text}`, reported: mine.map((e) => `${((e.at - line.at) / 1000).toFixed(2)} ${e.corrects ? '(corrected) ' : ''}${e.speaker}: ${e.text}`) });
     early += mine.filter((e, i) => i && !e.corrects).length;
   });
