@@ -7,9 +7,11 @@ import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languag
 import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
+import { Conversation } from './conversation.js';
 import { Front } from './front.js';
 import { normalSpeed } from './speed.js';
-import { inventedSpeech, soundsOnly, speakingTime, Tongue } from '../shared/segmenter.js';
+import { inventedSpeech, soundsOnly, speakingTime } from '../shared/segmenter.js';
+import { Tongue } from '../shared/tongue.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
 import { Transcript } from '../shared/transcript.js';
 import { LlamaServer } from './llama.js';
@@ -331,7 +333,8 @@ const sendNames = () => ui && !ui.isDestroyed() && ui.webContents.send('lt:names
 
 // ---------------------------------------------------------------- voices
 
-let hearing = Promise.resolve(), pending = 0, voiceId = 0, tongue = new Tongue();
+let voiceId = 0, tongue = new Tongue();
+const conversation = new Conversation({ write, translate: subtitle });
 
 async function setVoices(on) {
   if (on && !state.models.voices) { update({ voices: false }); await startDownload('voices'); if (!state.models.voices) return; }
@@ -339,6 +342,7 @@ async function setVoices(on) {
   settings.set({ voices: on });
   update({ voices: on, speaking: false });
   applyCapture();
+  conversation.clear();
   if (on) {
     tongue = new Tongue();
     speechEngine().catch(failed);
@@ -346,33 +350,47 @@ async function setVoices(on) {
   } else { voiceOverlay.send('subtitle', null); voiceEngine?.stop(); }
 }
 
-function onSpeech({ wav, ms, prob }) {
-  if (!state.voices || pending >= 3) return; // off, or fallen behind
+function onSpeech({ wav, ms, prob, began, ended }) {
+  if (!state.voices) return;
   // In games with voices the framed text says the same. What is spoken long after it appeared is something else.
   const line = state.watching ? current : null;
   if (line && performance.now() - line.at < speakingTime(line.event.text)) return;
-  const heardAt = performance.now();
-  pending++;
-  hearing = hearing.then(async () => {
-    if (!state.voices) return;
+  const now = performance.now();
+  conversation.add({ wav, ms, prob, line, at: now, begin: now - began, end: now - ended });
+}
+
+/** What is said in this piece of sound, '' if it needs no subtitle. */
+async function write({ wav, ms, prob, line, at }) {
+  try {
     const e = await speechEngine();
-    const source = settings.get('source');
-    const language = source !== 'auto' && LANGUAGES[source]?.voice ? source.slice(0, 2) : '';
+    const source = settings.get('source'), auto = source === 'auto';
+    const language = !auto && LANGUAGES[source]?.voice ? source.slice(0, 2) : tongue.hint(ms);
     const text = await e.transcribe(wav, { language, signal: AbortSignal.timeout(60_000) });
-    timing('heard', { text, ms: Math.round(performance.now() - heardAt), length: Math.round(ms), prob });
-    if (inventedSpeech(text, ms) || soundsOnly(text) || (source === 'auto' && tongue.stray(text)) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
-    const id = ++voiceId;
-    let started = false;
-    const show = (translation, final) => {
-      if (!started) { started = true; timing('subtitle starts', { text: translation, ms: Math.round(performance.now() - heardAt) }); }
-      return drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
-    };
+    timing('heard', { text, ms: Math.round(performance.now() - at), length: Math.round(ms), prob, language });
+    if (inventedSpeech(text, ms) || soundsOnly(text) || (auto && tongue.stray(text))) return '';
+    if (auto) tongue.heard(text, language);
+    // The player's own language needs no subtitle. What the framed text says already does not need one either.
+    if (alreadyIn(text, target()) || (auto && tongue.of(text) === target().slice(0, 2)) || (line && similarity(text, line.event.text) > 0.5)) return '';
+    return text;
+  } catch (e) { if (state.voices) failed(e); return ''; }
+}
+
+async function subtitle(text, { at, end }) {
+  if (!state.voices) return;
+  const id = ++voiceId;
+  let started = false;
+  const show = (translation, final) => {
+    if (!state.voices) return;
+    if (!started) { started = true; timing('subtitle starts', { text: translation, ms: Math.round(performance.now() - at), since: Math.round(performance.now() - end) }); }
+    return drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
+  };
+  try {
     const out = await translator.line({ text, onText: (x) => show(x, false) });
     if (!out || !state.voices) return;
-    timing('subtitle', { text: out.text, ms: Math.round(performance.now() - heardAt) });
+    timing('subtitle', { original: text, text: out.text, ms: Math.round(performance.now() - at), since: Math.round(performance.now() - end) });
     show(out.text, true);
-    addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - heardAt });
-  }).catch((e) => { voiceOverlay.send('subtitle', null); failed(e); }).finally(() => { pending--; }); // no half sentence stays behind
+    addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - at });
+  } catch (e) { voiceOverlay.send('subtitle', null); if (state.voices) failed(e); } // no half sentence stays behind
 }
 
 async function drawSubtitle(data) {
@@ -473,7 +491,7 @@ function startWorker() {
   worker.once('spawn', () => normalSpeed(worker.pid).then((ok) => timing('speed', { ok })));
   worker.on('message', (m) => {
     if (m.type === 'ready') update({ ready: true });
-    else if (m.type === 'speaking') update({ speaking: m.speaking });
+    else if (m.type === 'speaking') { conversation.speaking(m.speaking); update({ speaking: m.speaking }); }
     else if (m.type === 'speech') onSpeech(m);
     else if (m.type === 'screen-lines') { const a = asked.get(m.id); asked.delete(m.id); if (m.error) a?.reject(new Error(m.error)); else a?.resolve(m.lines); }
     else if (m.type === 'error') problem('worker', m.message);

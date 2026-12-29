@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FRAME, inventedSpeech, Leveller, Segmenter, soundsOnly, speakingTime, Tongue, toWav } from '../src/shared/segmenter.js';
+import { FRAME, inventedSpeech, Leveller, Segmenter, soundsOnly, speakingTime, toWav } from '../src/shared/segmenter.js';
 
 const frame = () => new Float32Array(FRAME).fill(0.1);
 const play = (s, parts) => parts.flatMap(([ms, p]) => Array.from({ length: Math.round(ms / 32) }, () => s.push(frame(), p)).filter(Boolean));
@@ -11,9 +11,20 @@ test('cuts at pauses, keeps a little before and after', () => {
   assert.ok(Math.abs(out[0].ms - 1920) < 120, `${out[0].ms}`);
 });
 
+test('says when the voice began and fell silent', () => {
+  const s = new Segmenter(), at = [];
+  let now = 0;
+  for (const [ms, p] of [[1000, 0.02], [1504, 0.95], [700, 0.02]]) for (let i = 0; i < Math.round(ms / 32); i++) { now += 32; const line = s.push(frame(), p); if (line) at.push(now - line.began, now - line.ended); }
+  assert.ok(Math.abs(at[0] - 1000) <= 40 && Math.abs(at[1] - 2500) <= 40, `${at}`);
+});
+
 test('a short breath does not split a short line, but ends a long one', () => {
-  assert.equal(play(new Segmenter(), [[800, 0.9], [300, 0.05], [800, 0.9], [900, 0.02]]).length, 1);
-  assert.equal(play(new Segmenter(), [[7800, 0.9], [300, 0.05], [800, 0.9], [900, 0.02]]).length, 2);
+  assert.equal(play(new Segmenter(), [[800, 0.9], [250, 0.05], [800, 0.9], [900, 0.02]]).length, 1);
+  assert.equal(play(new Segmenter(), [[7800, 0.9], [250, 0.05], [800, 0.9], [900, 0.02]]).length, 2);
+});
+
+test('two people who answer each other quickly get a line each', () => {
+  assert.equal(play(new Segmenter(), [[1500, 0.9], [400, 0.05], [1200, 0.9], [900, 0.02]]).length, 2);
 });
 
 test('clicks are not speech, and endless talk is still cut without losing sound', () => {
@@ -41,18 +52,6 @@ test('drops what the speech model makes up from noise', () => {
 test('sighs and laughter are not lines, short answers are', () => {
   for (const t of ['Oh.', 'Ah!', 'Uh-huh.', 'Hmm.', 'Ha ha ha!', 'Haha', 'Hehehe.', 'Shh...', 'Mm-hmm.', 'Aaargh!', 'Oh, oh!', 'はあ。', 'ふふ。', 'ハハハ', 'あっ', 'えっ？', 'うわあっ！', 'うーん。', 'おおっ', '啊。', '哈哈哈', '하하하', '흠.']) assert.equal(soundsOnly(t), true, t);
   for (const t of ['Hey!', 'No!', 'So.', 'Hi.', 'He.', 'Who?', 'Hush!', 'Oh, no!', 'Ah, there you are.', 'Aha!', 'Ja.', 'うん。', 'ええ。', 'ああ。', 'はい。', 'ううん。', 'ほら', 'は、はい', '嗯。', '好。', '네.', '응.']) assert.equal(soundsOnly(t), false, t);
-});
-
-test('a tiny piece in another script than the lines before is a groan', () => {
-  const t = new Tongue();
-  assert.equal(t.stray('はい。'), false); // nothing is known yet
-  for (const line of ['This blade has a dark past.', 'It has shed much innocent blood.', 'You are lucky.']) assert.equal(t.stray(line), false);
-  assert.equal(t.stray('はい。'), true);
-  assert.equal(t.stray('No!'), false);
-  assert.equal(t.stray('気をつけて、この先は危険だ。'), false); // a whole sentence is really spoken
-  const j = new Tongue();
-  for (const line of ['この剣には暗い過去がある。', '気をつけて、この先は危険だ。', 'そうか、わかった。']) j.stray(line);
-  assert.deepEqual(['了解。', 'うん。', '네.'].map((x) => j.stray(x)), [false, false, true]);
 });
 
 test('quiet sound is raised, loud sound is left alone', () => {

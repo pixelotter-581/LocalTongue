@@ -61,5 +61,5 @@ async function hear(frame, side) {
     speaking = segmenter.talking;
     process.parentPort.postMessage({ type: 'speaking', speaking });
   }
-  if (line) process.parentPort.postMessage({ type: 'speech', wav: toWav(line.samples), ms: line.ms, prob: line.prob });
+  if (line) process.parentPort.postMessage({ type: 'speech', wav: toWav(line.samples), ms: line.ms, prob: line.prob, began: line.began, ended: line.ended });
 }
