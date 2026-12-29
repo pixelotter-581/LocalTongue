@@ -190,7 +190,7 @@ export class Translator extends EventEmitter {
     this.#learnName(speaker, speakerWord(speaker, this.target, this.source));
     const to = this.#listener(speaker, text), key = this.#key('line', `${speaker}>${to}`, text);
     const hit = this.cache.get(key);
-    if (hit) {
+    if (hit && (!speaker || this.names.get(speaker)?.to)) { // the name has to be known as well
       this.#remember(key, hit);
       this.#addHistory(speaker, to, text, hit);
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };

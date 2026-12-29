@@ -85,6 +85,15 @@ test('learns a name once, keeps context and reuses repeated lines', async () => 
   assert.equal(engine.asked.length, 2);
 });
 
+test('a line from memory does not show the name untranslated', async () => {
+  const engine = fakeEngine({ 'Kalenz: Done!': '卡伦兹：完成了！' });
+  const t = new Translator(engine, { target: 'zh' });
+  await t.line({ text: 'Done!', speaker: 'Kalenz' });
+  t.setTarget('en');
+  t.setTarget('zh'); // the names are gone, the lines are still there
+  assert.equal((await t.line({ text: 'Done!', speaker: 'Kalenz' })).name, '卡伦兹');
+});
+
 test('after a correction by hand nothing old comes back from memory', async () => {
   const answers = { 'Kalenz: Done!': '卡伦兹：完成了！' }, engine = fakeEngine(answers);
   const t = new Translator(engine, { target: 'zh' });

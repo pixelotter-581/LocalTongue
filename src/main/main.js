@@ -134,6 +134,9 @@ async function onText(event) {
   } catch (e) { failed(e); }
 }
 
+/** The line on display once more, so that the player sees at once what a change does. */
+function showAgain(line = current) { if (line) onText({ ...line.event, corrects: true }); }
+
 /** Rows are measured a little differently each time. The middle of the last few keeps the type the same size from line to line. */
 function steadied() {
   let last = [];
@@ -200,7 +203,7 @@ async function frameText() {
   globalShortcut.unregister('Escape');
   picking = null;
   if (!w.isDestroyed()) w.destroy();
-  if (!area) { if (!current && before?.done && state.watching) onText({ ...before.event, corrects: true }); return; } // as it was
+  if (!area) { if (!current && state.watching) showAgain(before); return; } // as it was
   settings.set({ region: { displayId: display.id, ...area, game: windows[0] ?? '' } });
   usualSize = steadied();
   usualName = steadied();
@@ -269,11 +272,11 @@ function saveGame() {
 }
 translator.on('name', () => { saveGame(); sendNames(); });
 
-/** Names or terms have been changed by hand. The line on display is translated once more, so the player sees what it does. */
+/** Names or terms have been changed by hand. */
 function corrected() {
   translator.corrected();
   saveGame();
-  if (current?.done) onText({ ...current.event, corrects: true });
+  showAgain();
 }
 const sendNames = () => ui && !ui.isDestroyed() && ui.webContents.send('lt:names', { game: state.game, names: Object.fromEntries(translator.names), terms: translator.terms });
 
@@ -513,11 +516,14 @@ function registerHotkeys() {
 
 settings.on('change', (changed) => {
   if (changed.includes('hotkeys')) registerHotkeys();
-  if (changed.includes('target')) { translator.setTarget(target()); loadNames(); clearDialogue(); if (state.screen) closeScreen(); }
+  if (changed.includes('target')) { translator.setTarget(target()); loadNames(); if (state.screen) closeScreen(); }
   if (changed.includes('source')) { update({ source: '' }); applyCapture(); }
   if (changed.includes('threads')) { mainEngine?.stop(); mainEngine = null; voiceEngine?.stop(); voiceEngine = null; warmUp(); }
   if (changed.includes('visibleInRecordings')) for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) { o.recordable = settings.get('visibleInRecordings'); o.destroy(); }
   if (changed.includes('visibleInRecordings')) protectWindow();
+  if (['target', 'style', 'textSize', 'visibleInRecordings'].some((key) => changed.includes(key))) showAgain();
+  if (changed.includes('subtitleSize')) drawSubtitle({ text: say('set.subSize'), final: true });
+  else if (changed.includes('subtitleBackground')) drawSubtitle({ text: say('set.subBack'), final: true });
 });
 
 const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage: uiLanguage(), taken, threadsChosen: threads(), processors: os.cpus().length });
