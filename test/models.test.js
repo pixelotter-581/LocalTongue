@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { MODELS, ModelStore } from '../src/main/models.js';
@@ -69,6 +69,24 @@ test('never keeps a damaged file', async () => {
     await assert.rejects(new ModelStore(dir).download('test'), /damaged/);
     await assert.rejects(stat(path.join(dir, 'm.gguf')));
     await assert.rejects(stat(path.join(dir, 'm.gguf.part')));
+  });
+});
+
+test('tells how much space a model takes and gives it back, unfinished downloads included', async () => {
+  await withServer(serve, async (url, dir) => {
+    const inside = path.join(dir, 'models'), store = new ModelStore(inside);
+    MODELS.test = { files: ['a', 'b'].map((name) => ({ name, size: 5, sha256: '', urls: [] })) };
+    assert.equal((await store.onDisk()).test, 0);
+    await mkdir(inside);
+    await writeFile(path.join(inside, 'a'), '12345');
+    await writeFile(path.join(inside, 'b.part'), '123');
+    await writeFile(path.join(inside, 'other'), 'stays');
+    assert.equal((await store.onDisk()).test, 8);
+    await store.remove('test');
+    assert.deepEqual(await readdir(inside), ['other']);
+    await rm(path.join(inside, 'other'));
+    await store.remove('test'); // nothing left: the folder goes as well
+    await assert.rejects(stat(inside));
   });
 });
 

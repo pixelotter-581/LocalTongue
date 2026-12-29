@@ -18,7 +18,7 @@
 2. Start `LocalTongue.exe`. The first time, press **Download**: this fetches the translation model (1.35 GB) from its publisher.
 3. Start your game in borderless or windowed mode and press <kbd>Alt</kbd>+<kbd>1</kbd>. Draw a frame around the place where the dialogue appears, including the speaker's name. That's all.
 
-Windows 10 (2004 or later) or 11, 64-bit, 8 GB of memory. To remove the program, delete its folder and `%LOCALAPPDATA%\LocalTongue`.
+Windows 10 (2004 or later) or 11, 64-bit, 8 GB of memory. To remove the program, delete its folder and `%LOCALAPPDATA%\LocalTongue`, where models, settings and names are kept. There is no installer, and nothing else is left behind. To free only the space of the models, use the settings.
 
 The program is not signed, because certificates cost money. Windows may therefore show a blue warning at the first start: *More info → Run anyway*. The programs inside, Electron and llama.cpp, are the unchanged files of their projects; everything written for LocalTongue is readable JavaScript in `resources/app`.
 

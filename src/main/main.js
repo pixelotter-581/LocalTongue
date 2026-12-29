@@ -65,6 +65,7 @@ const engine = {
 const translator = new Translator(engine, { target: 'en' });
 
 async function translationEngine() {
+  if (!state.models.translation) throw Object.assign(new Error('no model'), { quiet: true });
   if (!mainEngine) {
     const n = String(threads());
     mainEngine = new LlamaServer({
@@ -470,6 +471,20 @@ async function startDownload(id) {
   } finally { downloading = null; }
 }
 
+/** What works with the model ends first. */
+async function deleteModel(id) {
+  if (!MODELS[id] || state.download?.id === id) return;
+  if (state.voices) setVoices(false); // spoken words are translated as well
+  if (id === 'translation') {
+    if (state.watching) setWatching(false);
+    if (state.screen) closeScreen();
+    mainEngine?.stop();
+    mainEngine = null;
+  }
+  update({ models: { ...state.models, [id]: false } });
+  try { await store.remove(id); } catch (e) { failed(e); }
+}
+
 // ---------------------------------------------------------------- transcript, hotkeys, settings
 
 const transcript = new Transcript();
@@ -531,7 +546,7 @@ const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage
 // ---------------------------------------------------------------- calls from the windows
 
 const CALLS = {
-  init: () => ({ state, settings: publicSettings(), transcript: transcript.latest(200), models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, licence: m.licence, page: m.page, size: m.files.reduce((n, f) => n + f.size, 0) }])) }),
+  init: () => ({ state, settings: publicSettings(), folder: store.dir, transcript: transcript.latest(200), models: Object.fromEntries(Object.entries(MODELS).map(([k, m]) => [k, { label: m.label, licence: m.licence, page: m.page, size: m.files.reduce((n, f) => n + f.size, 0) }])) }),
   settings: (values) => { settings.set(values); return publicSettings(); },
   action: (name, value) => {
     if (name === 'watch') return setWatching(value ?? !state.watching);
@@ -542,6 +557,8 @@ const CALLS = {
   },
   download: (id) => { if (MODELS[id]) startDownload(id); },
   'cancel-download': () => downloading?.abort(),
+  'models-on-disk': () => store.onDisk(),
+  'delete-model': (id) => deleteModel(id),
   names: () => ({ game: state.game, names: Object.fromEntries(translator.names), terms: translator.terms }),
   'set-name': (name, value) => {
     if (value === null) translator.names.delete(name);

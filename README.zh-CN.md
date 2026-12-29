@@ -18,7 +18,7 @@
 2. 打开 `LocalTongue.exe`。第一次使用时点**下载**，程序会从模型发布方那里取回翻译模型（1.35 GB）。国内会自动选用较快的魔搭（ModelScope）。
 3. 游戏设成无边框或窗口模式，按 <kbd>Alt</kbd>+<kbd>1</kbd>，把出现对白的位置框起来，说话人的名字也框进去。这样就好了。
 
-需要 64 位的 Windows 10（2004 或更新）或 Windows 11，8 GB 内存。不想用了，删掉程序文件夹和 `%LOCALAPPDATA%\LocalTongue` 即可。
+需要 64 位的 Windows 10（2004 或更新）或 Windows 11，8 GB 内存。不想用了，删掉程序文件夹和 `%LOCALAPPDATA%\LocalTongue` 即可，模型、设置和人名都在后一个文件夹里。程序不用安装，别处不会留下东西。只想腾出模型占的空间，可以在设置里删除。
 
 程序没有数字签名，因为证书要花钱。第一次打开时 Windows 可能会弹出蓝色提示，点*更多信息 → 仍要运行*。里面的 Electron 和 llama.cpp 都是各自项目发布的原文件，没有改动；LocalTongue 自己的部分全是可以直接阅读的 JavaScript，在 `resources/app` 里。
 

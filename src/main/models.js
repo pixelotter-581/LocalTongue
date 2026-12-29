@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, rename, rm, rmdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 
 const mirrors = (scope, repo, file) => [
@@ -46,6 +46,19 @@ export class ModelStore {
       if (s?.size !== f.size) out.push(f);
     }
     return out;
+  }
+
+  /** How many bytes each model takes up, unfinished downloads included. */
+  async onDisk() {
+    const size = async (file) => (await stat(file).catch(() => null))?.size ?? 0;
+    const all = Object.entries(MODELS).map(async ([id, m]) => [id, (await Promise.all(m.files.flatMap((f) => [size(this.path(f)), size(`${this.path(f)}.part`)]))).reduce((a, b) => a + b)]);
+    return Object.fromEntries(await Promise.all(all));
+  }
+
+  /** Gives the space back. A program that has just ended may still hold the file for a moment, so it is tried a few times. */
+  async remove(id) {
+    for (const f of MODELS[id].files) for (const file of [this.path(f), `${this.path(f)}.part`]) await rm(file, { recursive: true, force: true, maxRetries: 8, retryDelay: 150 });
+    await rmdir(this.dir).catch(() => { /* another model is still in there */ });
   }
 
   /** Fetch what is missing. onProgress({ done, total, speed, file }) about four times a second. */

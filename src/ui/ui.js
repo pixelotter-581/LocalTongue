@@ -4,7 +4,7 @@ import { GENDERED } from '../shared/prompt.js';
 
 const $ = (id) => document.getElementById(id);
 const make = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children.filter((c) => c != null)); return e; };
-let { state, settings, models, transcript } = await window.lt.call('init');
+let { state, settings, models, transcript, folder } = await window.lt.call('init');
 const t = (key, values) => translate(settings.uiLanguage, key, values);
 const act = (name, value) => window.lt.call('action', name, value);
 const save = async (values) => { settings = await window.lt.call('settings', values); renderAll(); };
@@ -46,6 +46,7 @@ function renderState() {
   for (const id of ['card-text', 'card-voices', 'card-screen']) $(id).classList.toggle('waiting', needModel);
   const total = models.translation.size, d = state.download;
   $('setup-about').textContent = t('setup.about', { size: size(total) });
+  $('setup-where').textContent = t('setup.where', { folder });
   const loading = d?.id === 'translation';
   $('setup-progress').hidden = !loading;
   $('setup-go').textContent = loading ? t('setup.cancel') : t('setup.go', { size: size(total) });
@@ -186,6 +187,22 @@ function keyButton(action) {
   return b;
 }
 
+let disk = {}; // bytes of every downloaded model
+async function weigh() { disk = await window.lt.call('models-on-disk'); if ($('settings').open) renderSettings(); }
+
+/** It takes two clicks, because fetching a model again takes a while. */
+function deleteButton(id) {
+  const b = make('button', { type: 'button', textContent: t('set.delete', { size: size(disk[id]) }), disabled: state.download?.id === id });
+  b.onclick = async () => {
+    if (!b.classList.contains('warn')) { b.classList.add('warn'); b.textContent = t('set.delete.sure'); return; }
+    b.disabled = true;
+    await window.lt.call('delete-model', id);
+    weigh();
+  };
+  b.onblur = () => { b.classList.remove('warn'); b.textContent = t('set.delete', { size: size(disk[id]) }); };
+  return b;
+}
+
 function renderSettings() {
   const auto = t('set.threads.auto', { n: settings.threadsChosen });
   $('settings-body').replaceChildren(
@@ -200,6 +217,7 @@ function renderSettings() {
     make('fieldset', {}, make('legend', { textContent: t('set.engine') }),
       field('set.threads', choose(String(settings.threads), [['0', auto], ...Array.from({ length: Math.min(16, settings.processors) }, (_, i) => [String(i + 1), String(i + 1)])], (v) => save({ threads: Number(v) }))),
       field('set.recordings', toggle('visibleInRecordings'), settings.visibleInRecordings ? t('set.recordings.note') : '')),
+    Object.values(disk).some(Boolean) ? make('fieldset', {}, make('legend', { textContent: t('set.models') }), ...Object.keys(models).filter((id) => disk[id]).map((id) => make('div', { className: 'field' }, make('span', { textContent: models[id].label }), deleteButton(id)))) : '',
     make('fieldset', {}, make('legend', { textContent: t('set.about') }),
       field('set.ui', choose(settings.uiLanguage, Object.entries(UI_LANGUAGES), (v) => save({ uiLanguage: v }))),
       make('p', { className: 'small', textContent: t('set.about.text', { version: state.version }) }),
@@ -207,7 +225,7 @@ function renderSettings() {
       make('div', { className: 'row' }, make('button', { type: 'button', textContent: t('set.folder'), onclick: () => window.lt.call('open-folder') }))),
   );
 }
-$('open-settings').onclick = () => { renderSettings(); $('settings').showModal(); };
+$('open-settings').onclick = () => { renderSettings(); $('settings').showModal(); weigh(); };
 
 function renderAll() {
   renderTexts();
