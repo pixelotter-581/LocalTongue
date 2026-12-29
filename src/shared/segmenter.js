@@ -98,6 +98,30 @@ export function inventedSpeech(text, ms) {
   return /^[\[(（♪*].*[\])）♪*]$/u.test(t); // [music], (applause)
 }
 
+// Sighs, gasps, laughter, humming. What may also mean "yes" is missing here: うん, ええ, ああ, 嗯, 응.
+const LETTERS = ['a+h*', 'o+h+', 'u+h+', 'e+h+', 'u+m+', 'h+u*m+', 'm+(?:-?hm+)?', 'hu+h', 'u+h[ -]?hu+h', 'u+gh+', 'a+r*gh+', 'ha+h*', '(?:h[aeiou]h?[ ,-]*){2,}', 'sh+', 'phew', 'a+w+', 'w?h?oa+h*'].join('|');
+const SIGNS = ['[はハひヒふフへヘほホ][はハひヒふフへヘほホぁあァアぅうゥウっッー]*', '[あアうウえエおオくクぐグぬヌ][っッー]+', '[んンっッ]+', 'お[おっー]*', 'え(?!え)', 'うーん+', 'う?わ[ぁあー]*っ?', 'きゃ[ぁあー]*っ?',
+  '[啊哦噢喔呃唉哎哈呵嘿嘻嘘唔]+', '[아오으윽헉흑음흠]+', '[하허후호히헤]{2,}', '하아+'].join('|');
+const SOUNDS = new RegExp(`^(?:(?:${LETTERS})(?:[\\s\\p{P}]+(?:${LETTERS}))*|(?:(?:${SIGNS})[\\s\\p{P}~〜～]*)+)[\\s\\p{P}]*$`, 'iu');
+
+/** Everybody understands a sigh or a laugh. It gets no subtitle. */
+export const soundsOnly = (text) => SOUNDS.test(text.trim().replace(/^[\p{P}\s]+/u, ''));
+
+const SCRIPTS = ['Hiragana', 'Katakana', 'Han', 'Hangul', 'Arabic', 'Greek', 'Latin'].map((n) => [n.replace(/^(?:Hira|Kata)gana$/, 'Kana'), new RegExp(`\\p{Script=${n}}`, 'u')]);
+
+/** Out of a groan the speech model likes to make a word in some other language: はい in an English scene. Remembers what was spoken last. */
+export class Tongue {
+  constructor() { this.last = []; }
+
+  stray(text) {
+    const script = SCRIPTS.find(([, r]) => r.test(text))?.[0], short = (text.match(/\p{L}/gu)?.length ?? 0) <= 4;
+    // 了解 in a Japanese scene has no kana and still belongs there.
+    if (short && this.last.length > 2 && !this.last.some((l) => l === script || (script === 'Han' && l === 'Kana'))) return true;
+    if (!short) this.last = [...this.last, script].slice(-6);
+    return false;
+  }
+}
+
 /** How long somebody may take to say a line, in milliseconds, with pauses. */
 export function speakingTime(text) {
   const wide = text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0;

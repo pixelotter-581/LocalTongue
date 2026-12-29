@@ -8,7 +8,7 @@ import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
 import { normalSpeed } from './speed.js';
-import { inventedSpeech, speakingTime } from '../shared/segmenter.js';
+import { inventedSpeech, soundsOnly, speakingTime, Tongue } from '../shared/segmenter.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
 import { Transcript } from '../shared/transcript.js';
 import { LlamaServer } from './llama.js';
@@ -276,7 +276,7 @@ const sendNames = () => ui && !ui.isDestroyed() && ui.webContents.send('lt:names
 
 // ---------------------------------------------------------------- voices
 
-let hearing = Promise.resolve(), pending = 0, voiceId = 0;
+let hearing = Promise.resolve(), pending = 0, voiceId = 0, tongue = new Tongue();
 
 async function setVoices(on) {
   if (on && !state.models.voices) { update({ voices: false }); await startDownload('voices'); if (!state.models.voices) return; }
@@ -285,6 +285,7 @@ async function setVoices(on) {
   update({ voices: on, speaking: false });
   applyCapture();
   if (on) {
+    tongue = new Tongue();
     speechEngine().catch((e) => { update({ error: String(e.message ?? e) }); });
     note(say('voices.on'));
   } else { voiceOverlay.send('subtitle', null); voiceEngine?.stop(); }
@@ -304,7 +305,7 @@ function onSpeech({ wav, ms, prob }) {
     const language = source !== 'auto' && LANGUAGES[source]?.voice ? source.slice(0, 2) : '';
     const text = await e.transcribe(wav, { language, signal: AbortSignal.timeout(60_000) });
     timing('heard', { text, ms: Math.round(performance.now() - heardAt), length: Math.round(ms), prob });
-    if (inventedSpeech(text, ms) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
+    if (inventedSpeech(text, ms) || soundsOnly(text) || (source === 'auto' && tongue.stray(text)) || alreadyIn(text, target()) || (line && similarity(text, line.event.text) > 0.5)) return;
     const id = ++voiceId;
     let started = false;
     const show = (translation, final) => {

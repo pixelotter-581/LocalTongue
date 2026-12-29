@@ -55,7 +55,7 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 |---|---|
 | **Text recognition** | test scene: 179 of 181 lines right to the letter, in five languages, in boxes, on glass and straight on a moving picture. Two visual novels with see-through boxes: 180 of 191, in English, Chinese, Japanese, Korean and Russian. These recordings also served to improve the program, so expect a little less elsewhere |
 | **Dialogue** | first words about a second after the line has finished appearing, complete after 1.7 seconds (median); 33 of 40 lines within two seconds, all within three |
-| **Voices** | the subtitle begins about a second after the sentence and is complete after 1.2 to 2.4 seconds, after a very long sentence up to 4; also with music |
+| **Voices** | the subtitle begins about a second after the sentence and is complete after 1.2 to 2.4 seconds, after a very long sentence up to 4. Of the 26 lines in the animated film [Sintel](https://durian.blender.org/), with actors, music and effects, 20 were understood; what is missed are cries in the middle of loud action |
 | **Whole screen** | read after 2.7 seconds; usual menu words appear at once, a page with 27 texts, half of them sentences, is complete after 13 |
 | **Memory** | 2 GB, with voices 2.5 GB, as the Task Manager shows it; none on the graphics card |
 | **Endurance** | one hour of dialogue and voices without a fault, memory use did not grow |
