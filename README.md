@@ -64,7 +64,7 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 
 So far it has been tried with one commercial game, with the sample games of the visual novel engines Ren'Py and TyranoScript, with the test game of EasyRPG (RPG Maker 2000, pixel letters), and with the stand-in game in this repository. Reports on other games are welcome, best with a picture of the dialogue box.
 
-What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are not translated; several people talking at once end up in one subtitle. Games that run in *exclusive* full screen cover the translations; choose borderless.
+What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are caught only in part; several people talking at once end up in one subtitle. Games that run in *exclusive* full screen cover the translations; choose borderless.
 
 ## Is this allowed in online games?
 
@@ -84,6 +84,7 @@ sound ──► somebody speaking? ─► speech to text ──┘   Hy-MT3 1.8B
 - The dialogue is sent to the model as a running script. The engine keeps what it has already read, so ten earlier lines cost nothing extra. Once a speaker's name has been translated, every answer starts with it.
 - For languages that mark it, each line also says who is spoken to: “Mara (to Tom): You were right.” That is whoever is called by name, otherwise the last other person who spoke. The main character often speaks without a name: say once per game, on the page *Names*, whether that is a woman or a man, and the narration comes out right as well.
 - The letters are taken out of the captured picture, what was behind them is worked out from their surroundings, and the translation is set in front of that. Only where the scene behind the text never stands still does a plain plate appear.
+- Voices stand in the middle of the stereo sound, music and effects are spread around them. The speech detector therefore also listens to what both channels have in common, and notices a shout in the middle of a battle. Sighs and laughter get no subtitle.
 - Where a game speaks its lines aloud, the voice says what the framed text says. So speech gets a subtitle only if it comes long after the line appeared, or if there is no text.
 - Repeated lines come from memory, without calculation. Words that all menus share, such as “New Game”, come from [a small table](src/shared/menu.js): standing alone they are easily mistranslated.
 - The overlay is left out of screen captures, so the program never reads its own translation. If you want it in your stream, there is a setting; the translation then appears beside the frame.
@@ -99,7 +100,7 @@ npm start
 npm test
 ```
 
-`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 4,200 lines of plain JavaScript.
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 4,300 lines of plain JavaScript.
 
 ## Licence
 
