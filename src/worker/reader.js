@@ -313,7 +313,7 @@ export class BoxReader {
     if (lines.length < 2) { this.looks = null; return { looks: null }; }
     // A row whose letters are the same was not read again; it may have been selected all the same.
     const { before } = this, lost = (l, c) => share(image, l, c) < 0.5 * share(before.image, l, c);
-    for (const l of lines) if (before?.lines.includes(l) && (lost(l, l.color.fg) || lost(l, l.color.bg))) l.color = textColors(image, l);
+    for (const l of lines) if (before?.lines.includes(l) && (lost(l, l.color.fg) || lost(l, l.color.bg))) l.color = textColors(image, l, lines.filter((o) => o !== l));
     const reach = this.#reach(lines), pointer = await this.#pointer(lines, image, recogniser), choice = pointer.row && answers(pointer.lines, { known: this.speakers, image, before: this.looks, reach, pointer: pointer.row });
     if (choice || pointer.lone) lines = pointer.lines; // otherwise it may have been a letter after all
     const found = choice || answers(lines, { known: this.speakers, image, before: this.looks, reach, pointer: pointer.row === false ? false : undefined }), tall = Math.max(...lines.map((l) => l.h));

@@ -207,6 +207,9 @@ test('sees which labels are centred, how much room they have, and leaves a logo 
   const title = [row('THE MURDER', 1000, 100, 600, 120), row('NEW GAME', 700, 400, 220), row('CONTINUE', 710, 480, 200), row('OPTIONS', 700, 560, 180), row('EXIT GAME', 1000, 560, 200)];
   assert.deepEqual(readScreen(title, 1080).map((b) => b.text), ['NEW GAME', 'CONTINUE', 'OPTIONS', 'EXIT GAME']);
   assert.equal(readScreen([row('CHAPTER ONE', 600, 400, 700, 120), row('The long way home', 700, 560, 500, 40)], 1080).length, 2);
+  // Small texts beside it, such as a version number or a notification, do not turn a menu in large letters into logos.
+  const large = [row('THE TOWER', 60, 170, 630, 130), row('Begin the game', 60, 820, 400, 105), row('Options', 60, 925, 220, 110), row('Quit', 60, 1030, 130, 98)], small = ['Press Tab to open the overlay', 'Version 1.2.4', 'A friend is online', 'Would you like to play?', 'View message', 'Close'].map((t, i) => row(t, 1500, 40 + 50 * i, 260, 20));
+  assert.deepEqual(readScreen([...small, ...large], 1200, 1920).map((b) => b.text).filter((t) => large.some((r) => r.text === t)), large.map((r) => r.text));
 });
 
 test('a light right behind the last letter is not read along', () => {

@@ -110,12 +110,17 @@ function alike(from, a, b) {
 /** Up to this mean deviation a background counts as even, 0..255. */
 export const EVEN = 26;
 
-/** The background along the edge of a box that is larger than the text by pad on every side. */
-function around({ data, width, height }, box, pad) {
+/** The background along the edge of a box that is larger than the text by pad on every side. What lies inside one of the others does not count; kept: how much of the edge is left then. */
+function around({ data, width, height }, box, pad, others = []) {
   const x0 = Math.max(0, Math.floor(box.x - pad)), x1 = Math.min(width - 1, Math.ceil(box.x + box.w + pad));
   const y0 = Math.max(0, Math.floor(box.y - pad)), y1 = Math.min(height - 1, Math.ceil(box.y + box.h + pad));
   const edge = [[], [], []];
-  const push = (x, y) => { const i = (y * width + x) * 4; edge[0].push(data[i]); edge[1].push(data[i + 1]); edge[2].push(data[i + 2]); };
+  let all = 0;
+  const push = (x, y) => {
+    all++;
+    if (others.some((o) => x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h)) return;
+    const i = (y * width + x) * 4; edge[0].push(data[i]); edge[1].push(data[i + 1]); edge[2].push(data[i + 2]);
+  };
   const step = Math.max(1, Math.floor((x1 - x0) / 80));
   for (let x = x0; x <= x1; x += step) { push(x, y0); push(x, y1); }
   for (let y = y0; y <= y1; y++) { push(x0, y); push(x1, y); }
@@ -125,7 +130,7 @@ function around({ data, width, height }, box, pad) {
     spread += Math.abs(edge[0][i] - bg[0]) + Math.abs(edge[1][i] - bg[1]) + Math.abs(edge[2][i] - bg[2]);
   }
   const same = edge[0].reduce((n, _, i) => n + edge.every((v, k) => Math.abs(v[i] - bg[k]) < 30), 0) / edge[0].length;
-  return { x0, x1, y0, y1, bg, same, spread: spread / (edge[0].length * 3) };
+  return { x0, x1, y0, y1, bg, same, spread: spread / (edge[0].length * 3), kept: edge[0].length / all };
 }
 
 /** Characters with a stroke along all four sides. Between U+56D7 and U+571E stand all those with a frame around them. */
@@ -238,11 +243,15 @@ function secondColour({ data, width }, { x0, x1, y0, y1 }, h, fg, bg) {
  * background is. The overlay uses them to look as if the game itself had drawn the translation.
  * box.text: what stands there, if that is known already. tight: there is no more room around the letters; calm: right at the letters the ground is even, though a little further out something else may begin;
  * edge: the colour the game draws around the letters or as their shadow, if that shows
+ * @param {{x, y, w, h}[]} [others]  where the other rows stand
  */
-export function textColors(img, box) {
+export function textColors(img, box, others = []) {
   const { data, width } = img;
   // If that edge runs over something else, such as the border of a button, go closer to the letters.
   const pads = [Math.max(2, Math.round(box.h * 0.12)), 0, -Math.round(box.h * 0.1)], tries = [around(img, box, pads[0])];
+  // Where rows stand close together, the edge runs through the letters of the next one. They say nothing about the ground of this one.
+  const near = tries[0].spread > EVEN ? others.filter((o) => o.x < tries[0].x1 && o.x + o.w > tries[0].x0 && o.y < tries[0].y1 && o.y + o.h > tries[0].y0) : [], own = near.length ? around(img, box, pads[0], near) : null;
+  if (own?.kept > 0.5 && own.spread <= EVEN) tries[0] = own;
   while (tries.at(-1).spread > EVEN && tries.length < pads.length) tries.push(around(img, box, pads[tries.length]));
   // It may also run along a frame or beside the end of a bar for the most part.
   if (tries.length === 1 && tries[0].spread > 11) { const closer = around(img, box, 0); if (closer.spread <= 5 && closer.bg.some((v, k) => Math.abs(v - tries[0].bg[k]) > 35)) tries.push(closer); }

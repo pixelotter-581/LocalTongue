@@ -66,10 +66,17 @@ export function alreadyIn(text, lang, source = '') {
 
 /** The language of a game, as far as its letters tell: 'ja', 'ko', 'ru', 'zh' or ''. */
 const TELLS = { japanese: 'ja', hangul: 'ko', cyrillic: 'ru', han: 'zh' };
+/** Characters that Chinese sentences are full of and Japanese ones do without. A single の beside them is only for its looks. */
+const CHINESE = /[们們这這吗嗎么麼说她很您你]/u, KANA = /[\p{Script=Hiragana}\p{Script=Katakana}]/gu;
 export function guessSource(texts, before = '') {
   const seen = {};
-  for (const t of texts) { const l = TELLS[script(t)]; if (l) seen[l] = (seen[l] ?? 0) + 1; }
+  let chinese = 0;
+  for (const t of texts) {
+    const sure = CHINESE.test(t) && (t.match(KANA)?.length ?? 0) < 2, l = sure ? 'zh' : TELLS[script(t)];
+    if (sure) chinese++;
+    if (l) seen[l] = (seen[l] ?? 0) + 1;
+  }
   // Where there are kana, the words in Chinese characters alone are Japanese, too.
-  if (seen.zh && (before === 'ja' || seen.ja >= seen.zh / 4)) { seen.ja = (seen.ja ?? 0) + seen.zh; delete seen.zh; }
+  if (seen.zh && chinese <= (seen.ja ?? 0) && (before === 'ja' || seen.ja >= seen.zh / 4)) { seen.ja = (seen.ja ?? 0) + seen.zh; delete seen.zh; }
   return Object.entries(seen).sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
 }

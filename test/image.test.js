@@ -34,6 +34,23 @@ test('the border of a button is not taken for the background of its text', () =>
   assert.ok(spread < 26);
 });
 
+test('the letters of the next row do not pass for the border of a button', () => {
+  const width = 400, height = 170, ground = [45, 48, 47], letters = [255, 255, 255];
+  const draw = (...areas) => { const data = new Uint8ClampedArray(width * height * 4); for (const [x0, y0, x1, y1, c] of [[0, 0, width, height, ground], ...areas]) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); return { data, width, height }; };
+  const word = (y, h, wide, n) => Array.from({ length: n }, (_, i) => [40 + i * wide, y, 40 + (i + 0.6) * wide | 0, y + h, letters]);
+  // A title of two rows, the second one much larger and right below the first.
+  const title = [...word(24, 26, 16, 16), ...word(56, 66, 30, 11)], first = { x: 34, y: 16, w: 268, h: 42 }, second = { x: 30, y: 46, w: 338, h: 88 };
+  for (const [box, name] of [[first, 'first'], [second, 'second']]) {
+    const c = textColors(draw(...title), box, [first, second].filter((b) => b !== box));
+    assert.deepEqual([c.bg, c.fg, c.tight], [ground, letters, false], name);
+  }
+  // A button and a bar keep what they have, even if another row begins right below.
+  const button = textColors(draw([26, 12, 310, 60, [168, 143, 85]], [29, 15, 307, 57, [90, 70, 40]], ...title), first, [second]);
+  assert.deepEqual([button.bg, button.tight], [[90, 70, 40], true]);
+  const bar = [32, 19, 306, 54, [60, 90, 170]], alone = textColors(draw(bar, ...title.slice(0, 16)), first), close = textColors(draw(bar, ...title), first, [second]);
+  assert.deepEqual([close.bg, close.fg, close.tight], [alone.bg, alone.fg, alone.tight]);
+});
+
 test('a bar that closely fits the text is its background', () => {
   const width = 300, height = 120, data = new Uint8ClampedArray(width * height * 4);
   const fill = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); };

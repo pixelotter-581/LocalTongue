@@ -274,7 +274,8 @@ export function present(groups, height = 0, width = 0) {
     return v;
   };
   const typical = middleOf(heights);
-  const logo = (h) => height > 0 && blocks.length > 3 && h > 0.06 * height && h > 2.4 * typical;
+  // One or two texts in letters that large are the name of the game. If there are more, it is a menu with small texts beside it.
+  const large = (h) => height > 0 && blocks.length > 3 && h > 0.06 * height && h > 2.4 * typical, logo = heights.filter(large).length < 3 ? large : () => false;
   return blocks
     .map((b, n) => {
       const { rows: rs, ...box } = b;

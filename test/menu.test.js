@@ -62,6 +62,11 @@ test('words in Chinese characters belong to the language of the rest of the game
   assert.equal(guessSource(['设置', '装备', '继续']), 'zh');
   assert.equal(guessSource(['了解'], 'ja'), 'ja');
   assert.equal(guessSource(['Settings', 'Load']), '');
+  // One の among Chinese characters is only for its looks, and after one Japanese line a Chinese game is still Chinese.
+  assert.equal(guessSource(['这家店叫鲜の茶，味道很不错。']), 'zh');
+  assert.equal(guessSource(['他在说什么？'], 'ja'), 'zh');
+  assert.equal(guessSource(['你好！', 'つづきから', '設定', '終了']), 'ja');
+  assert.equal(guessSource(['王都の動乱'], 'zh'), 'ja');
   assert.equal(alreadyIn('終了', 'zh'), true);
   assert.equal(alreadyIn('終了', 'zh', 'ja'), false);
   assert.equal(alreadyIn('120', 'zh', 'ja'), true);

@@ -250,7 +250,7 @@ export class Ocr {
 
   /** Read what stands in one of the boxes found: as a rule one row of text. */
   async #row(img, found, boxes, { recogniser, minConf, places }) {
-    const screen = isScreen(img), line = (b, text, conf, color = textColors(img, { ...b, text })) => ({ text, conf, x: b.x, y: b.y, w: b.w, h: b.h, color, size: typeSize(img, b, color, text), found });
+    const others = boxes.filter((b) => b !== found), screen = isScreen(img), line = (b, text, conf, color = textColors(img, { ...b, text }, others)) => ({ text, conf, x: b.x, y: b.y, w: b.w, h: b.h, color, size: typeSize(img, b, color, text), found });
     let { text, conf } = await this.recognise(img, found, recogniser, screen ? false : this.wide);
     if (conf >= minConf && letters(text).length > 3) {
       const wide = !CJK.test(text);
@@ -269,7 +269,7 @@ export class Ocr {
     text = clean(text);
     if (!text || conf < minConf) return [];
     // Thin letters at either end are easily overlooked, such as 一 or へ in front of a busy picture.
-    const color = textColors(img, { ...found, text });
+    const color = textColors(img, { ...found, text }, others);
     let box = found;
     for (const side of screen || color.contrast < 40 ? [] : [-1, 1]) {
       const wider = widen(img, box, color, side, room(box, boxes, side));
