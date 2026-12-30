@@ -8,8 +8,8 @@ import { LANGUAGES } from './languages.js';
 const zhPrompt = (target) => target === 'zh' || target === 'zh-TW';
 const colon = (target) => (zhPrompt(target) || target === 'ja' ? '：' : ': ');
 
-/** Languages in which "You were right." depends on whether it is said to a man or to a woman. */
-export const GENDERED = new Set(['ru', 'uk', 'pl', 'cs', 'es', 'pt', 'it', 'fr', 'ar']);
+/** Languages in which "You were right." depends on whether it is said to a man or to a woman, each with its word for "I". */
+export const GENDERED = new Map(Object.entries({ ru: 'Я', uk: 'Я', pl: 'Ja', cs: 'Já', es: 'Yo', pt: 'Eu', it: 'Io', fr: 'Moi', ar: 'أنا' }));
 
 /** The main character often speaks without a name. This is how the model best understands who is meant, tried in Russian and Polish. */
 export const NARRATOR = 'the narrator';

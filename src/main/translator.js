@@ -6,7 +6,10 @@ import { sameLine, similarity } from '../shared/layout.js';
 import { isPlayer, menuWord, speakerWord } from '../shared/menu.js';
 import { broken, calls, dialogueMessages, GENDERED, NARRATOR, readAnswer, signs, singlePrompt, tidy, unwrap } from '../shared/prompt.js';
 
-const SAMPLING = { temperature: 0.7, top_p: 0.6, top_k: 20, min_p: 0, repeat_penalty: 1.05 }; // from the model card
+// Always the likeliest word. The model card suggests drawing lots (temperature 0.7), but on 2,100 lines from games in five directions that was a little worse
+// (COMET-22 by 0.23, 95 % range 0.02 to 0.44; MetricX-24 by 0.05, 0.00 to 0.11).
+const SAMPLING = { temperature: 0, repeat_penalty: 1.05 };
+const OMIT_I = ['ja', 'ko', 'zh'];
 const MAX_HISTORY = 14; // lines kept in the running conversation before it starts over...
 const MAX_TOKENS = 1000; // ...or roughly this much text...
 const KEEP_HISTORY = 4; // ...with this many
@@ -45,6 +48,7 @@ export class Translator extends EventEmitter {
   reset({ game = '', names = new Map(), terms = [] } = {}) {
     this.history = [];
     this.cast = null;
+    this.self = '';
     this.words = new Map(); // words that may be names, as spelled in the dialogue
     this.untranslated = new Set(); // names the model has left in Latin letters
     this.study?.abort();
@@ -86,6 +90,8 @@ export class Translator extends EventEmitter {
       const others = [...this.names].filter(([name, v]) => name && (v.to || v.gender) && !this.#nameless(name)).map(([name, v]) => ({ name, ...v }))
         .map((p) => ({ ...p, seen: lately(p.name) })).sort((a, b) => b.seen - a.seen).slice(0, CAST);
       this.cast = [...main, ...others];
+      // These languages leave "I" out nearly everywhere, so there the line itself has to say who speaks. But only in games that show names: elsewhere anybody may have said it.
+      this.self = you && OMIT_I.includes(this.source) && [...this.names.keys()].some(Boolean) ? `${NARRATOR} (${you === 'f' ? 'a woman' : 'a man'})` : '';
     }
     return this.cast;
   }
@@ -111,7 +117,11 @@ export class Translator extends EventEmitter {
     return other ? other.speaker || NARRATOR : '';
   }
 
-  #script(line) { return dialogueMessages({ target: this.target, history: this.history, names: this.names, people: this.#people(), terms: this.terms, game: this.game, ...line }); }
+  #script(line) {
+    const people = this.#people(), { self } = this, label = (l) => (l.speaker || !self ? l : { ...l, speaker: self });
+    const names = self ? new Map([...this.names, [self, { to: GENDERED.get(this.target) }]]) : this.names;
+    return dialogueMessages({ target: this.target, history: this.history.map(label), names, people, terms: this.terms, game: this.game, ...label(line) });
+  }
 
   /** "Give it to Wren." - "把它交给Wren。" Somebody who is only talked about keeps the Latin letters in the middle of a Chinese sentence. */
   #noteUntranslated(text, out) {
@@ -126,7 +136,7 @@ export class Translator extends EventEmitter {
     const stop = this.study = new AbortController();
     try {
       let answer = '';
-      for await (const piece of this.engine.stream([{ role: 'user', content: singlePrompt(`${word}: Hello.`, this.target) }], { ...SAMPLING, temperature: 0, max_tokens: 40, signal: stop.signal, slot: 1 })) answer += piece;
+      for await (const piece of this.engine.stream([{ role: 'user', content: singlePrompt(`${word}: Hello.`, this.target) }], { ...SAMPLING, max_tokens: 40, signal: stop.signal, slot: 1 })) answer += piece;
       const { name } = readAnswer(answer, { speaker: word });
       if (stop.signal.aborted) return;
       this.untranslated.delete(word);
@@ -134,8 +144,8 @@ export class Translator extends EventEmitter {
       this.#learnName(word, name);
       const to = this.names.get(word).to;
       if (!this.history.some((h) => mentions(h.text, word))) return;
-      this.cast = null;
-      this.history = this.history.slice(-KEEP_HISTORY).map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
+      // Only this word changes, so the engine has little to read again. The list at the top follows when the conversation starts over anyway: that takes two seconds, and a quick player's next line would have to wait.
+      this.history = this.history.map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
       await this.prepare();
     } catch { /* another time */ } finally { if (this.study === stop) this.study = null; }
   }

@@ -236,7 +236,7 @@ test('notices when somebody is called by name', () => {
 });
 
 test('translates the names of people who are only talked about', async () => {
-  const engine = fakeEngine({ "Ash: Give it to Wren's Captain.": '阿什：把它交给Wren的船长。', 'Wren: Hello.': '雷恩：你好。', 'Ash: Where is Wren?': '雷恩在哪儿？', 'Ash: On Steam.': '在Steam上。', 'Steam: Hello.': 'Steam：你好。', 'Ash: Give it to Wren.': 'Ash: Gib es Wren.' });
+  const engine = fakeEngine({ "Ash: Give it to Wren's Captain.": '阿什：把它交给Wren的船长。', 'Wren: Hello.': '雷恩：你好。', 'Ash: Where is Wren?': '雷恩在哪儿？', 'Ash: On Steam.': '在Steam上。', 'Steam: Hello.': 'Steam：你好。', 'Ash: Wren again!': '又是雷恩！', 'Ash: Give it to Wren.': 'Ash: Gib es Wren.' });
   const t = new Translator(engine, { target: 'zh' });
   await t.line({ text: "Give it to Wren's Captain.", speaker: 'Ash' });
   assert.equal(t.names.has('Wren'), false, 'not while somebody may be waiting');
@@ -244,13 +244,16 @@ test('translates the names of people who are only talked about', async () => {
   assert.equal(t.names.get('Wren').to, '雷恩');
   assert.equal(t.names.has('Captain'), false, 'has been translated');
   await t.line({ text: 'Where is Wren?', speaker: 'Ash' });
-  const asked = engine.asked.at(-1).map((m) => m.content).join('\n');
-  assert.match(asked, /Wren（雷恩）/);
-  assert.match(asked, /把它交给雷恩的船长/, 'earlier lines, too');
+  const asked = engine.asked.at(-1).map((m) => m.content);
+  assert.match(asked.join('\n'), /把它交给雷恩的船长/, 'earlier lines, too');
+  assert.equal(asked[0], engine.asked[0][0].content, 'the beginning stays as the engine has read it, or the next line would have to wait');
   await t.line({ text: 'On Steam.', speaker: 'Ash' });
   await t.learnMentioned();
   assert.equal(t.names.has('Steam'), false, 'written like that in Chinese as well');
   assert.equal(t.untranslated.size, 0, 'and not asked again');
+  t.forget();
+  await t.line({ text: 'Wren again!', speaker: 'Ash' });
+  assert.match(engine.asked.at(-1)[0].content, /Wren（雷恩）/, 'in the list once the conversation starts over');
   const de = new Translator(engine, { target: 'de' });
   await de.line({ text: 'Give it to Wren.', speaker: 'Ash' });
   await de.learnMentioned();
@@ -277,6 +280,28 @@ test('the main character has no name on the screen, but may be a woman', async (
   v.names.set('', { gender: 'f' });
   await v.line({ text: 'I was so tired.' });
   assert.ok(!zh.asked.at(-1)[0].content.includes('narrator'), 'makes no difference in Chinese');
+});
+
+test('where a game leaves out "I", the line itself says who speaks', async () => {
+  const engine = fakeEngine({ 'the narrator (a woman): すごく疲れてた。': 'Я так устала.', 'シルヴィ (to the narrator): 寝てないの？': 'Сильви: Ты не спала?', 'the narrator (a woman): 眠れなかった。': 'Я: Не могла уснуть.' });
+  const t = new Translator(engine, { target: 'ru' });
+  t.names.set('', { gender: 'f', fixed: true }).set('シルヴィ', { gender: 'f', fixed: true });
+  t.source = 'ja';
+  assert.equal((await t.line({ text: 'すごく疲れてた。' })).text, 'Я так устала.');
+  assert.deepEqual(engine.asked.at(-1).at(-1), { role: 'assistant', content: 'Я:' });
+  assert.equal((await t.line({ text: '寝てないの？', speaker: 'シルヴィ' })).text, 'Ты не спала?');
+  const said = await t.line({ text: '眠れなかった。' });
+  assert.deepEqual([said.speaker, said.name, said.text], ['', '', 'Не могла уснуть.'], 'the player sees nothing of the label');
+  assert.deepEqual(engine.asked.at(-1).map((m) => m.content.split('\n').at(-1)), ['the narrator (a woman): すごく疲れてた。', 'Я: Я так устала.', 'シルヴィ (to the narrator): 寝てないの？', 'Сильви: Ты не спала?', 'the narrator (a woman): 眠れなかった。', 'Я:']);
+
+  // A game that shows no names at all: anybody may have said it. The same where the player has not said who the main character is, and in English, which says "I".
+  for (const [source, text, names] of [['ja', 'すごく疲れてた。', [['', { gender: 'f' }]]], ['ja', 'すごく疲れてた。', [['シルヴィ', { gender: 'f' }]]], ['en', 'I was so tired.', [['', { gender: 'f' }], ['Mara', { gender: 'f' }]]]]) {
+    const plain = fakeEngine({ [text]: 'Я так устала.' }), u = new Translator(plain, { target: 'ru' });
+    for (const [name, v] of names) u.names.set(name, { ...v, fixed: true });
+    u.source = source;
+    assert.equal((await u.line({ text })).text, 'Я так устала.');
+    assert.ok(!plain.asked.at(-1).at(-1).content.includes('Я:'));
+  }
 });
 
 test('an answer to choose from knows the conversation, but does not become part of it', async () => {
