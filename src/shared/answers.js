@@ -5,25 +5,33 @@
 // Something has to show that there is a choice: the rows are numbered; an arrow or a small picture stands in front of one
 // of them; one has another colour or a bar behind it; or the same rows were there a moment ago, and another one stood out.
 import { colorDistance, firstWord, goesOn, isCjk, joinText, mergeRows, present, SENTENCE, similarity, splitSpeaker, withoutSigns } from './layout.js';
+import { share } from './image.js';
 import { isMenuWord } from './menu.js';
 
 const ARROW = /^[►▶▷▸❯❱→☞>]+\s*(?=[^\s>])/u;
 const NUMBER = /^(?:[(（[［]\s?([\d０-９]{1,2})\s?[)）\]］]|([\d０-９]{1,2})\s?[.．:：)）、]|([\d０-９]{1,2})\s[-–—](?=\s))\s*(?=\S)/u;
 const ASKS = /[?？:：]["'”’»」』)\]]*$/u;
+const LOWER = /^\P{L}*\p{Ll}/u, UPPER = /^\P{L}*\p{Lu}/u; // how a row begins: like the rest of a sentence, or like a new one
 
 /** Short and without a full stop, like a name or an entry of a menu. */
 const brief = (text) => !SENTENCE.test(text) && !/[,;，、]/.test(text) && text.split(/\s+/).length <= 4 && [...text].length <= (isCjk(text[0] ?? '') ? 10 : 24);
 /** Can the grounds behind these texts be compared? Below a row with a bar behind it, the ground seems a little uneven, because the bar reaches into it. */
-const even = (colors) => colors.every((c) => c?.spread < (colors.some((o) => o?.tight) ? 45 : 12));
+const even = (colors) => colors.every((c) => c?.calm || c?.spread < (colors.some((o) => o?.tight) ? 45 : 12));
 /** Letters in clearly another colour, or another even ground behind them. */
 const unlike = (a, b) => colorDistance(a?.fg, b?.fg) > 60 || (even([a, b]) && colorDistance(a.bg, b.bg) > 35);
+/** How far a pixel has to be from the colour of the ground to belong to a pointer. What shines through a dark box is fainter than the letters, a pointer is not. */
+const clear = ({ fg, bg }) => Math.max(48, 0.35 * colorDistance(fg, bg));
 const holds = (b, r) => { const x = r.x + r.w / 2, y = r.y + r.h / 2; return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; };
 const numberOf = (r) => { const m = r.text.match(NUMBER); return m ? Number((m[1] ?? m[2] ?? m[3]).normalize('NFKC')) : NaN; };
 const middle = (r) => r.y + r.h / 2;
 const level = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.6 * Math.min(a.h, b.h);
 const bare = (r) => r.text.replace(ARROW, '').replace(NUMBER, '');
 /** The texts alone, to tell whether they are the same as before. */
-const said = (rows) => rows.map((r) => r.text.replace(/[^\p{L}\p{N}]/gu, '')).join('|');
+const letters = (r) => r.text.replace(/[^\p{L}\p{N}]/gu, '');
+const said = (rows) => rows.map(letters).join('|');
+
+/** Do the words show that the sentence goes on from row a to row b, however much room was left? "Only the brave / Captain Harkon / can help you now." end: how the text ends */
+const continues = (a, b, end) => goesOn(a.text) || (!SENTENCE.test(a.text) && UPPER.test(bare(a)) && LOWER.test(bare(b)) && SENTENCE.test(end));
 
 /**
  * Does the text of one row go on in the next? Only if the sentence is open and there was no room left for the next word.
@@ -35,8 +43,8 @@ function flows(last, r, edge, small, sure) {
   if (goesOn(last.text)) return true;
   if (SENTENCE.test(last.text)) return false;
   const free = edge - last.x - last.w, need = firstWord(r);
-  if (/^\P{L}*\p{Ll}/u.test(r.text) && !small) return free < 2.5 * need + 2 * h;
-  if (free > (sure && /^\P{L}*\p{Lu}/u.test(r.text) ? need : 1.2 * need + 0.3 * h)) return false;
+  if (LOWER.test(r.text) && !small) return free < 2.5 * need + 2 * h;
+  if (free > (sure && UPPER.test(r.text) ? need : 1.2 * need + 0.3 * h)) return false;
   const words = bare(last);
   return isCjk(words[0] ?? '') ? [...words].length > 8 : words.length >= 24 || words.split(' ').length > 3;
 }
@@ -110,13 +118,13 @@ export function wasPointer(whole, rest, points = false) {
  * Bullets, asterisks and the ornaments beside a name look the same on both sides, and so do hearts and diamonds.
  */
 export function aims({ data, width, height }, row) {
-  const { h, color: { bg } } = row, x0 = Math.max(0, Math.round(row.x - 2.4 * h)), high = [];
+  const { h, color: { bg } } = row, x0 = Math.max(0, Math.round(row.x - 2.4 * h)), high = [], least = clear(row.color);
   let apart = false;
   for (let x = Math.round(row.x) - 1; x >= x0; x--) {
     let top = -1, bottom = -1;
     for (let y = Math.max(0, Math.round(row.y + 0.08 * h)), end = Math.min(height, Math.round(row.y + 0.92 * h)); y < end; y++) {
       const i = (y * width + x) * 4;
-      if (Math.abs(data[i] - bg[0]) > 48 || Math.abs(data[i + 1] - bg[1]) > 48 || Math.abs(data[i + 2] - bg[2]) > 48) { if (top < 0) top = y; bottom = y; }
+      if (Math.abs(data[i] - bg[0]) > least || Math.abs(data[i + 1] - bg[1]) > least || Math.abs(data[i + 2] - bg[2]) > least) { if (top < 0) top = y; bottom = y; }
     }
     // The sign ends where nothing more comes for a while. Further out there may be the edge of the box.
     if (top < 0) { apart = true; if (high.length && high.slice(-Math.ceil(0.25 * h)).every((v) => !v)) break; if (high.length) high.push(0); } else if (apart) high.push(bottom - top + 1); // until then it is still the first letter
@@ -137,9 +145,13 @@ export function alone(image, row, rows) {
   return rows.every((o) => o === row || level(o, row) || (o.x < row.x - 0.45 * row.h ? !/^[^\p{L}\p{N}\s"'“”„«»‘’‚「」『』(（\[【<《¿¡.…。、-]\s*\S/u.test(o.text) : sign(o) < Math.max(0.012, 0.25 * own)));
 }
 
-/** The rows of text in a picture of this width. The little arrow in the corner that asks for a key is sometimes read as a letter or a number. */
+/**
+ * The rows of text in a picture of this width. The little arrow in the corner that asks for a key is sometimes read as a letter or a number,
+ * and so is a light in the scene, which is much smaller than the letters of the text.
+ */
 function rowsOf(lines, width) {
-  const rows = mergeRows(withoutSigns(lines, { screen: true }), 1.6, true), last = rows.at(-1), others = rows.slice(0, -1);
+  const heights = lines.filter((l) => [...l.text].length > 1).map((l) => l.h).sort((a, b) => a - b), usual = heights[heights.length >> 1] ?? 0;
+  const rows = mergeRows(withoutSigns(lines.filter((l) => Math.max(l.w, l.h) > 0.35 * usual), { screen: true }), 1.6, true), last = rows.at(-1), others = rows.slice(0, -1);
   const sign = width && last && [...last.text].length <= 2 && last.x > 0.6 * width && others.every((o) => o.x + 0.5 * o.w < last.x && !level(o, last));
   return sign ? others : rows;
 }
@@ -160,6 +172,13 @@ function arrowRow(rows) {
   return others.every((o) => o.x > a.x + 0.35 * a.h) || (a.text[0] !== '>' && others.some((o) => Math.abs(o.x - a.x) > 0.35 * a.h)) ? a : null;
 }
 
+/** Has the whole row this look, from the first letter to the last? In the middle of a sentence it is mostly some words of a row that are coloured. */
+function whole(image, r) {
+  if (!image?.data?.length || !r.color?.bg) return false;
+  const w = Math.min(r.w / 2, 1.5 * r.h);
+  return [r.color.fg, r.color.bg].every((c) => { const all = share(image, r, c); return all > 0 && [r.x, r.x + r.w - w].every((x) => share(image, { ...r, x, w }, c) > 0.4 * all); });
+}
+
 /** Which of these rows has something in front of it that the others do not have: a hand, a heart, an arrow that was not read as a letter? */
 export function pointed(image, rows) {
   // No room in front of a row, or a picture behind the text: then it cannot be told.
@@ -167,9 +186,9 @@ export function pointed(image, rows) {
   const { data, width, height } = image;
   // How many pixels stand out from the ground, for every column from the left edge up to the text.
   const before = rows.map((r) => {
-    const { bg } = r.color, n = new Uint16Array(Math.round(r.x - 0.1 * r.h));
+    const { bg } = r.color, n = new Uint16Array(Math.round(r.x - 0.1 * r.h)), least = clear(r.color);
     for (let y = Math.max(0, Math.round(r.y + 0.1 * r.h)), end = Math.min(height, Math.round(r.y + 0.9 * r.h)); y < end; y++) for (let x = 0, i = y * width * 4; x < n.length; x++, i += 4) {
-      if (Math.abs(data[i] - bg[0]) > 48 || Math.abs(data[i + 1] - bg[1]) > 48 || Math.abs(data[i + 2] - bg[2]) > 48) n[x]++;
+      if (Math.abs(data[i] - bg[0]) > least || Math.abs(data[i + 1] - bg[1]) > least || Math.abs(data[i + 2] - bg[2]) > least) n[x]++;
     }
     return n;
   });
@@ -200,14 +219,18 @@ export function pointed(image, rows) {
  * @param {object} [o.before]  what remember() has kept of the last reading
  * @param {object|false} [o.pointer]  the line in front of which a pointer has been found already; false: signs stand in front of several, so they are no pointers
  * @param {number} [o.reach]  how far to the right the text in this place has reached so far
- * @returns {null | { speaker: string, list: object[], texts: string }}  texts: to be handed to remember(); list: the texts, each with its place as in readScreen, its mark ("2. ", "▶ "),
+ * @returns {null | { speaker: string, list: object[], texts: string, starts: Set<string> }}  texts, starts: to be handed to remember(); list: the texts, each with its place as in readScreen, its mark ("2. ", "▶ "),
  *   whether it is the name, and whether it was said before the choice
  */
 export function answers(lines, { known = new Set(), image, before, pointer: line, reach = 0 } = {}) {
   const width = image?.width ?? 0, rows = rowsOf(lines, width);
   if (rows.length < 2 || rows.length > 30) return null;
   const numbers = rows.filter((r) => numberOf(r) >= 0), counted = numbers.length > 1 && numberOf(numbers[0]) <= 1 && numbers.every((r, i) => numberOf(r) === numberOf(numbers[0]) + i);
-  const edge = Math.max(0.6 * width, reach, ...rows.map((r) => r.x + r.w)), prose = rows.some((r, i) => i && (SENTENCE.test(r.text) || (/[,;，、]/.test(r.text) && [...r.text].length > (isCjk(r.text[0]) ? 14 : 40)) || (i > 1 && flows(rows[i - 1], r, edge))));
+  const edge = Math.max(0.6 * width, reach, ...rows.map((r) => r.x + r.w)), end = (r) => r.x + r.w, low = rows.every((r) => LOWER.test(bare(r)));
+  // The longest row alone does not show how far the text may reach. If nothing else has come about as far, what begins like an entry below it is one: with a capital letter, or small like all the others.
+  const alone = (a, b) => end(a) - Math.max(reach, ...rows.filter((o) => o !== a).map(end)) > 1.2 * firstWord(b) + 0.3 * a.h;
+  const goes = (a, b, ...more) => flows(a, b, edge, ...more) && (goesOn(a.text) || !(low || UPPER.test(b.text)) || !alone(a, b));
+  const prose = rows.some((r, i) => i && (SENTENCE.test(r.text) || (/[,;，、]/.test(r.text) && [...r.text].length > (isCjk(r.text[0]) ? 14 : 40)) || (i > 1 && goes(rows[i - 1], r, low))));
   // "◆ Mara" above what she says: the sign belongs to the name.
   const ornament = (r) => r === rows[0] && prose && brief(bare(r)) && !isMenuWord(bare(r));
   let pointer = (line && rows.find((r) => holds(r, line))) ?? null;
@@ -217,7 +240,7 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
 
   // Is the first row somebody's name? It often has a colour of its own, just like the selected one of several answers.
   const { speaker, nameRow } = splitSpeaker(rows, known), shift = moved(before, rows);
-  const words = rows.every((r) => isMenuWord(r.text)), entries = rows.length > 2 && rows.every((r) => brief(r.text) && /^\P{L}*[\p{Lu}\d]/u.test(r.text) && !isCjk(r.text[0]));
+  const words = rows.every((r) => isMenuWord(r.text)), entries = rows.length > 2 && rows.every((r) => brief(r.text) && !isCjk(r.text[0])) && [/^\P{L}*[\p{Lu}\d]/u, LOWER].some((all) => rows.every((r) => all.test(r.text)));
   // If something else shows already what is selected, a first row that alone has another colour or stands further out is no entry.
   const [top, ...below] = rows, chosen = pointer ?? arrow ?? below.find((r) => below.every((o) => o === r || (even([o.color, r.color]) && colorDistance(o.color.bg, r.color.bg) > 35)));
   const apart = Boolean(chosen) && chosen !== top && below.length > 1 && (below.every((r) => colorDistance(top.color?.fg, r.color?.fg) > 60) || below.every((r) => r === arrow || r.x > top.x + 0.3 * top.h));
@@ -225,20 +248,24 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
   const texts = named ? rows.slice(1) : rows;
 
   // What shows that there is a choice?
-  let sure = counted ? numbers : arrow ? [arrow] : [], selected = arrow;
+  let sure = counted ? numbers : arrow ? [arrow] : [], selected = arrow, coloured = [];
   if (!sure.length && texts.length > 1) {
     pointer ??= image && line !== false ? pointed(image, texts) : null;
     // In front of the first row there may also be a bullet, an asterisk or an ornament. "* You found a key." with the next sentence below is no choice.
     if (pointer && pointer === texts[0] && (ornament(pointer) || !(texts.every((r) => brief(r.text)) || line?.aimed || aims(image, pointer) || before?.choice === said(texts)))) pointer = null;
     const other = pointer ? null : odd(texts);
-    if (pointer) { if (pointer === texts[0] || !flows(texts[texts.indexOf(pointer) - 1], pointer, edge)) sure = [selected = pointer]; }
+    // Something in front of a row in the middle of a sentence is hardly a pointer, unless it has the shape of an arrow and the row could be the beginning of an answer.
+    if (pointer) { if (pointer === texts[0] || !goes(texts[texts.indexOf(pointer) - 1], pointer) || ((low || !LOWER.test(bare(pointer))) && (line?.aimed || aims(image, pointer)))) sure = [selected = pointer]; }
     else if (other) {
       // A coloured row in the middle of a sentence is no answer.
-      const at = texts.indexOf(other[0]), prev = texts[at - 1], next = texts[at + other.length];
-      const inside = (prev && flows(prev, other[0], edge)) || (next && flows(other.at(-1), next, edge));
+      const at = texts.indexOf(other[0]), prev = texts[at - 1], next = texts[at + other.length], end = texts.at(-1).text;
+      // Where the colour covers a row from the first letter to the last, one clear end is enough: then the text has only happened to come that far on the other side.
+      // Unless its words go on there: a selected answer has its colour from beginning to end.
+      const small = texts.every((r) => LOWER.test(bare(r))), runs = [prev && goes(prev, other[0], small), next && goes(other.at(-1), next, small)].filter((v) => v !== undefined);
+      const inside = (prev && continues(prev, other[0], end)) || (next && continues(other.at(-1), next, end)) || (other.every((r) => whole(image, r)) ? runs.every(Boolean) : runs.some(Boolean));
       // Mara: "I need your help. Find the crown." Somebody speaks, and one sentence is coloured: that is no choice either.
       const hint = named && texts.length < 3 && texts.some((r) => SENTENCE.test(r.text)) && texts.every((r) => !r.color?.tight);
-      if (!inside && !hint && !ornament(other[0])) sure = [selected = other[0], next].filter(Boolean);
+      if (!inside && !hint && !ornament(other[0])) sure = [selected = other[0], next].filter(Boolean), coloured = other;
     }
     if (!sure.length && shift) { sure = shift.map((i) => rows[i]); selected = rows[shift[1]]; }
   }
@@ -246,10 +273,13 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
   if (pair) sure = [selected = beside[0]]; // "Yes      No" side by side in the last row
   if (!sure.length) return null;
 
-  const small = /^\p{Ll}/u.test(bare(sure[0])), groups = [];
+  // What has been selected begins an answer, and so does what stands below it. That remains true when another one is selected.
+  const starts = new Set(before?.starts), small = /^\p{Ll}/u.test(bare(sure[0])), groups = [];
+  for (const r of coloured.slice(1)) starts.delete(letters(r));
+  for (const r of sure) if (letters(r)) starts.add(letters(r));
   for (const [i, r] of rows.entries()) {
     const own = groups.at(-1), prev = rows[i - 1], numbered = counted && r.y > numbers[0].y;
-    if (own && !sure.includes(r) && !(named && i === 1) && (numbered ? !level(prev, r) && r.y - prev.y - prev.h < 1.1 * r.h : flows(prev, r, edge, small, true))) own.push(r); else groups.push([r]);
+    if (own && !sure.includes(r) && !starts.has(letters(r)) && !(named && i === 1) && (numbered ? !level(prev, r) && r.y - prev.y - prev.h < 1.1 * r.h : goes(prev, r, small, true))) own.push(r); else groups.push([r]);
   }
   const begin = named ? 1 : 0;
   if (groups.length - begin < 2) return null;
@@ -265,17 +295,17 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
     const i = groups.findIndex((g) => holds(b, g[0]) || g.some((r) => holds(b, r))), mark = i < first ? '' : b.text.match(counted ? NUMBER : ARROW)?.[0] ?? '';
     return { ...b, text: b.text.slice(mark.length), mark, name: named && i === 0, said: i < first };
   });
-  return { speaker: named ? speaker : '', list, texts: said(texts) };
+  return { speaker: named ? speaker : '', list, texts: said(texts), starts };
 }
 
-const look = ({ fg, bg, spread }) => ({ fg, bg, spread });
+const look = ({ fg, bg, spread, calm }) => ({ fg, bg, spread, calm });
 /**
  * What has to be known at the next reading to notice that another answer has been selected. before: what was kept last time; width: of the picture;
- * choice: the texts, if they were answers to choose from
+ * found: what answers() has returned
  */
-export function remember(lines, before, width = 0, choice = null) {
-  const rows = rowsOf(lines, width);
-  return { texts: rows.map((r) => r.text).join('\n'), looks: rows.map((r) => look(r.color ?? {})), moved: moved(before, rows), choice };
+export function remember(lines, before, width = 0, found = null) {
+  const rows = rowsOf(lines, width), texts = rows.map((r) => r.text).join('\n');
+  return { texts, looks: rows.map((r) => look(r.color ?? {})), moved: moved(before, rows), choice: found?.texts ?? null, starts: found?.starts ?? (before?.texts === texts ? before.starts : undefined) };
 }
 
 /** Every row is measured on its own, so their beginnings differ by a few pixels, and with a picture in front a row seems to begin too early. All that begin at about the same place get the same edge. */

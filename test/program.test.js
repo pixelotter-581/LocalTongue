@@ -1,0 +1,196 @@
+// The decisions in main.js, with everything around it made up (see program/stand-in.js).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { appears, call, choice, says, shown, start, state, translated, until, vanishes, wait, world } from './program/stand-in.js';
+
+const win = (id, name) => ({ id: `window:${id}:0`, name }), GAME = win(11, 'My Game'), BROWSER = win(12, 'Walkthrough - Browser'), FOLDER = win(13, 'Games'), NEWS = win(14, 'Neue Benachrichtigung');
+const RED = [230, 80, 70], on = () => call('action', 'watch', true);
+const stands = (text, ms) => until(() => shown() === (text === null ? null : world.translate(text)), ms);
+/** The text appears, its translation comes, and the text goes away again. */
+async function comes(text, look, ms) { appears(text, look); const came = await stands(text, ms); vanishes(); await stands(null); return came; }
+
+test('a line, and a choice in which every answer has its own translation', async () => {
+  await start({}, [GAME, BROWSER]);
+  await on();
+  assert.ok(await comes('Where have you been?'));
+  choice('Do you want to save?', ['Of course', 'Not now'], 0);
+  assert.ok(await until(() => shown()?.length === 3));
+  assert.deepEqual(shown(), ['<Do> <you> <want> <to> <save>?', '<Of> <course>', '<Not> <now>']);
+  const { length } = world.requests;
+  choice('Do you want to save?', ['Of course', 'Not now'], 1); // only the selection has moved
+  await wait(50);
+  assert.deepEqual(shown(), ['<Do> <you> <want> <to> <save>?', '<Of> <course>', '<Not> <now>']);
+  assert.equal(world.requests.length, length);
+});
+
+test('a corrected term shows as well in a choice that is opened again', async () => {
+  vanishes();
+  choice('', ['Buy the lamp', 'Leave the shop'], 0);
+  assert.ok(await until(() => shown()?.length === 2));
+  vanishes();
+  await stands(null);
+  world.translate = (text) => text.replace('lamp', 'Laterne').toUpperCase();
+  await call('set-terms', [['lamp', 'Laterne']]);
+  choice('', ['Buy the lamp', 'Leave the shop'], 0);
+  assert.ok(await until(() => shown()?.length === 2));
+  assert.deepEqual(shown(), ['BUY THE LATERNE', 'LEAVE THE SHOP']);
+});
+
+test('what was read just before the player pressed Stop or Pause is not shown any more', async () => {
+  await start({}, [GAME, BROWSER]);
+  await on();
+  assert.ok(await comes('Where have you been?'));
+  await call('action', 'watch', false);
+  appears('This one comes too late.');
+  assert.equal(await stands('This one comes too late.', 400), false);
+  await on();
+  assert.ok(await comes('But this one counts.'));
+  await call('action', 'hide');
+  appears('This one is too late as well.');
+  await wait(300);
+  assert.ok(!world.requests.includes('This one is too late as well.'));
+});
+
+test('text of another window that lies over the game is left alone', async () => {
+  await start({}, [GAME, BROWSER]);
+  await on();
+  world.under = () => (world.windows[0] === BROWSER ? '12' : '11');
+  appears('The first line of the game.');
+  assert.ok(await stands('The first line of the game.'));
+  await wait(1200); // its look is known now
+  vanishes();
+  world.windows = [BROWSER, GAME];
+  assert.equal(await comes('How to beat the dragon in ten easy steps', { size: 15 }, 500), false);
+  world.windows = [GAME, BROWSER];
+  assert.ok(await comes('The dragon is asleep.'));
+  assert.ok(await comes('WHO DARES TO WAKE ME?', { size: 40, fg: RED }), 'the game has more than one kind of letters');
+});
+
+test('without an answer from Windows no text of the game is held back', async () => {
+  // A notification lay in front of the game while the frame was drawn, or a folder that covers nothing.
+  for (const [name, before, after] of [['notification', [NEWS, GAME, BROWSER], [GAME, BROWSER]], ['folder', [FOLDER, GAME, BROWSER], [GAME, FOLDER, BROWSER]], ['browser beside the game', [GAME, BROWSER], [BROWSER, GAME]]]) {
+    await start({ region: null }, before);
+    world.keys.get('Alt+1')();
+    assert.ok(await until(() => world.keys.has('Escape')));
+    await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+    assert.ok(await until(() => state().watching));
+    world.windows = after;
+    for (const text of ['The first line of the game.', 'And the second one.']) assert.ok(await comes(text), `${name}: ${text}`);
+    for (const text of ['A demon speaks in red letters.', 'And once more.', 'And again.']) assert.ok(await comes(text, { fg: RED }), `${name}: ${text}`);
+    assert.ok(world.questions < 4, `${name}: asked ${world.questions} times`); // nobody waits for an answer that never comes
+  }
+});
+
+test('Windows did not know at first on which window the frame lies', async () => {
+  // A notification lay in front of the game; later on Windows does answer.
+  await start({ region: null }, [NEWS, FOLDER, GAME, BROWSER]);
+  const answers = [null, '11'];
+  world.under = () => answers[Math.min(world.questions, 2) - 1];
+  world.keys.get('Alt+1')();
+  assert.ok(await until(() => world.keys.has('Escape')));
+  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+  assert.ok(await until(() => state().watching && world.questions === 1));
+  assert.equal(state().game, NEWS.name);
+  world.windows = [GAME, FOLDER, BROWSER];
+  for (const text of ['The first line of the game.', 'And the second one.']) assert.ok(await comes(text), text);
+  assert.equal(state().game, 'My Game');
+  // As soon as the look of the game is known, a browser that comes in front of it is not taken for the game.
+  await start({ region: null }, [GAME, BROWSER]);
+  world.under = () => (world.questions < 2 ? null : '12');
+  world.keys.get('Alt+1')();
+  assert.ok(await until(() => world.keys.has('Escape')));
+  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+  assert.ok(await until(() => state().watching && world.questions === 1));
+  appears('The first line of the game.');
+  assert.ok(await stands('The first line of the game.'));
+  await wait(1200);
+  vanishes();
+  world.windows = [BROWSER, GAME];
+  assert.equal(await comes('How to beat the dragon in ten easy steps', { size: 15 }, 500), false);
+  assert.equal(state().game, 'My Game');
+});
+
+test('the title of the game has changed since the last time: its lines do not have to wait', async () => {
+  await start({}, [win(11, 'My Game - The Second Chapter'), BROWSER]);
+  await on();
+  assert.ok(await comes('The first line of the game.'));
+  world.listTime = 1500;
+  const { lists } = world;
+  assert.ok(await comes('And the second one.'));
+  assert.equal(world.lists, lists);
+});
+
+test('a number in the title of the game does not matter', async () => {
+  await start({ region: { displayId: 1, x: 0.1, y: 0.7, w: 0.8, h: 0.25, game: 'My Game 60 FPS' } }, [BROWSER, win(11, 'My Game 58 FPS')]);
+  await on();
+  world.under = () => '12';
+  assert.equal(await comes('How to beat the dragon in ten easy steps', { size: 15 }, 500), false);
+});
+
+test('short lines of another language get a subtitle, even if a word of them exists in the language of the player', async () => {
+  for (const [target, lines, short] of [
+    ['fr', ['We have to leave this place before the guards come back.', 'I think they know what you did to him.', 'You should have told me about it earlier.'], ['Come on!', 'Hold on!', 'On my way.']],
+    ['pl', ['We have to leave this place before the guards come back.', 'I think they know what you did to him.', 'You should have told me about it earlier.'], ["Let's go!", 'Go home.']],
+    ['en', ['Tenemos que salir de aquí antes de que vuelvan los guardias.', 'Creo que ellos saben lo que le hiciste.', '¿Qué vas a hacer ahora con el dinero?'], ['He vuelto.', 'Lo he perdido.']],
+  ]) {
+    await start({ target }, [GAME]);
+    await call('action', 'voices', true);
+    for (const [ms, list] of [[4500, lines], [900, short]]) for (const text of list) {
+      says(text, ms);
+      assert.ok(await until(() => translated().join(' ').includes(text), 5000), `${target}: ${text}`);
+    }
+  }
+});
+
+test('what is said aloud is not taken for something that the main character says', async () => {
+  await start({ target: 'ru', games: { 'My Game': { names: { ru: { '': { gender: 'f', fixed: true }, シルヴィ: { to: 'Сильви', gender: 'f' } } }, terms: {} } } }, [GAME]);
+  await on();
+  await call('action', 'voices', true);
+  assert.ok(await until(() => { appears('今日は早く起きた。'); return shown(); }));
+  assert.ok(await until(() => translated().length === 1));
+  assert.equal(world.requests.at(-1), 'the narrator (a woman): 今日は早く起きた。');
+  vanishes();
+  await stands(null);
+  says('俺はもう疲れた。先に行ってくれ。', 3000);
+  assert.ok(await until(() => translated().length === 2));
+  assert.equal(world.requests.at(-1), '俺はもう疲れた。先に行ってくれ。');
+});
+
+test('the language of the game is found again after something else has stood in its place', async () => {
+  await start({}, [GAME]);
+  await on();
+  assert.ok(await comes('自动保存已经打开。'));
+  assert.equal(state().source, 'zh');
+  for (const text of ['Where have you been all this time?', 'I was looking for you.', 'Let us go home now.']) assert.ok(await comes(text));
+  assert.equal(state().source, '');
+  // A Japanese game in which somebody says something in English.
+  for (const [text, source] of [['おはよう、よく眠れた？', 'ja'], ['Good morning, everybody!', 'ja'], ['Are you ready to go?', 'ja'], ['はい、行きましょう。', 'ja'], ['OK, let us go.', 'ja']]) { assert.ok(await comes(text)); assert.equal(state().source, source, text); }
+});
+
+test('notes are in the language of the interface, translations in that of the player', async () => {
+  await start({ target: 'ar', uiLanguage: 'en' }, [GAME]);
+  await call('action', 'voices', true);
+  await call('settings', { subtitleSize: 1.25 });
+  assert.ok(await until(() => world.sent.filter((m) => m.channel === 'subtitle' && m.data).length === 2));
+  says('We have to leave this place before the guards come back.', 4500);
+  assert.ok(await until(() => translated().length === 1));
+  const { length } = world.sent.filter((m) => m.channel === 'subtitle' && m.data);
+  assert.deepEqual(world.sent.filter((m) => m.channel === 'subtitle' && m.data).map((m) => m.data.lang), ['en', 'en', ...Array(length - 2).fill('ar')]);
+});
+
+test('another game may speak another language', async () => {
+  await start({}, [GAME]);
+  await call('action', 'voices', true);
+  for (const text of ['ここから早く逃げないと、みんな捕まってしまう。', 'あの人が何をしたのか、もう知っているはずだ。', 'どうして何も言ってくれなかったの？', '明日の朝までに帰らなければならない。']) { const { length } = world.told; says(text, 4500); assert.ok(await until(() => world.told.length > length)); await wait(20); }
+  says('はい。', 700);
+  assert.ok(await until(() => world.told.length === 5));
+  assert.equal(world.told[4], 'ja');
+  world.windows = [win(21, 'Another Game')];
+  world.keys.get('Alt+1')();
+  assert.ok(await until(() => world.keys.has('Escape')));
+  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+  assert.ok(await until(() => state().game === 'Another Game'));
+  says('Get down!', 700);
+  assert.ok(await until(() => world.told.length === 6));
+  assert.equal(world.told[5], '');
+});

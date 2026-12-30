@@ -128,6 +128,14 @@ test('while there are answers to choose from, the translation follows the select
   }
 });
 
+test('answers are reported as soon as they stand still, although there is no full stop', async () => {
+  let now = 0;
+  const seen = [], w = new Watcher({ clock: () => now, emit: (e) => seen.push([now, e.type, e.answers?.length]), read: async (i) => ({ speaker: '', width: W, height: H, lineHeight: 24, conf: 0.99, ...i.found }) });
+  for (; now < 1500; now += 60) await w.tick(choice(0, 'colour'));
+  assert.deepEqual(seen.map((e) => e.slice(1)), [['line', 2]], JSON.stringify(seen));
+  assert.ok(seen[0][0] <= 240, `after ${seen[0][0]} ms`);
+});
+
 test('a light that is read as a letter once does not take the answers away', async () => {
   for (const look of ['colour', 'arrow']) {
     let now = 0, reads = 0, scene = 0, slip = 0;
@@ -169,6 +177,21 @@ test('the question stays while the answers appear, even if the name above it is 
   for (; now < 4000; now += 60) await w.tick(shown(2));
   assert.deepEqual(seen.map((e) => e[1]), ['line', 'goes on', 'line'], JSON.stringify(seen));
   assert.equal(seen.at(-1)[2], all.join('\n'));
+});
+
+test('when the choice closes and the question stays, the answers go away', async () => {
+  for (const [question, moves] of [['Buy it?', false], ['That sword costs 300 gold. Buy it?', false], ['That sword costs 300 gold. Buy it?', true]]) {
+    let now = 0, scene = 0;
+    const shown = (...texts) => { const p = choice(1, 'colour', moves ? ++scene * 7 : 0, texts); if (texts.length < 2) delete p.found.answers; return p; };
+    const seen = [], w = new Watcher({ clock: () => now, emit: (e) => seen.push([now, e.type, e.text]), read: async (i) => ({ speaker: '', width: W, height: H, lineHeight: 24, conf: 0.99, ...i.found }) });
+    for (; now < 2000; now += 60) await w.tick(shown(question, 'Yes'));
+    const from = now;
+    for (; now < 5000; now += 60) await w.tick(shown(question));
+    const what = `${question} ${moves}: ${JSON.stringify(seen)}`;
+    assert.equal(seen[0][2], `${question}\nYes`, what);
+    assert.equal(seen.at(-1)[2], question, what);
+    assert.ok(seen.find((e, i) => i && e[0] > from - 60)[0] - from <= 900, what);
+  }
 });
 
 test('as long as the words stay the same, a name does not vanish and answers remain answers', async () => {

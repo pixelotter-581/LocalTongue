@@ -113,12 +113,12 @@ export class Translator extends EventEmitter {
     if (!GENDERED.has(this.target) || !speaker) return '';
     const called = [...this.names.keys()].find((n) => n && n !== speaker && calls(text, n));
     if (called) return called;
-    const other = this.history.slice(-6).findLast((h) => h.speaker !== speaker && (h.speaker || this.#you()));
+    const other = this.history.slice(-6).findLast((h) => h.speaker !== speaker && (h.speaker || (!h.heard && this.#you())));
     return other ? other.speaker || NARRATOR : '';
   }
 
   #script(line) {
-    const people = this.#people(), { self } = this, label = (l) => (l.speaker || !self ? l : { ...l, speaker: self });
+    const people = this.#people(), { self } = this, label = (l) => (l.speaker || l.heard || !self || script(l.text) === 'latin' ? l : { ...l, speaker: self });
     const names = self ? new Map([...this.names, [self, { to: GENDERED.get(this.target) }]]) : this.names;
     return dialogueMessages({ target: this.target, history: this.history.map(label), names, people, terms: this.terms, game: this.game, ...label(line) });
   }
@@ -185,9 +185,10 @@ export class Translator extends EventEmitter {
   /**
    * Translate one line of dialogue. onText receives the growing translation. With corrects, the text is a better
    * reading of the line before and takes its place in the conversation. Without said, the line does not become part of it.
+   * heard: it was spoken, so nobody knows by whom; in a text without a name it is the main character.
    * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled.
    */
-  async line({ text, speaker = '', corrects = false, said = true, signal, onText }) {
+  async line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
     const started = performance.now();
     const whole = text, bare = unwrap(text), [left, right] = signs(bare, this.target);
     text = bare.text;
@@ -198,14 +199,14 @@ export class Translator extends EventEmitter {
     this.#noteWords(text);
     if (alreadyIn(text, this.target, this.source)) return { text: whole, speaker, name: speaker, same: true, ms: 0 };
     this.#learnName(speaker, speakerWord(speaker, this.target, this.source));
-    const to = this.#listener(speaker, text), key = this.#key('line', `${speaker}>${to}`, text);
+    const to = this.#listener(speaker, text), key = this.#key(heard ? 'heard' : 'line', `${speaker}>${to}`, text);
     const hit = this.cache.get(key);
     if (hit && (!speaker || this.names.get(speaker)?.to)) { // the name has to be known as well
       this.#remember(key, hit);
-      if (said) this.#addHistory(speaker, to, text, hit);
+      if (said) this.#addHistory({ speaker, to, text, translation: hit, heard });
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };
     }
-    const { messages, prefix } = this.#script({ text, speaker, to });
+    const { messages, prefix } = this.#script({ text, speaker, to, heard });
     const firstName = speaker && !prefix;
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
@@ -231,7 +232,7 @@ export class Translator extends EventEmitter {
     } else if (firstName) this.#learnName(speaker, name);
     this.#remember(key, out);
     this.#noteUntranslated(text, out);
-    if (said) this.#addHistory(speaker, to, text, out);
+    if (said) this.#addHistory({ speaker, to, text, translation: out, heard });
     return { text: left + out + right, speaker, name: this.names.get(speaker)?.to ?? speaker, ms: performance.now() - started };
   }
 
@@ -271,11 +272,11 @@ export class Translator extends EventEmitter {
     return out;
   }
 
-  #addHistory(speaker, to, text, translation) {
-    const last = this.history.at(-1);
+  #addHistory(line) {
+    const last = this.history.at(-1), { speaker, text } = line;
     if (last && last.speaker === speaker && sameLine(last.text, text)) return;
     if (last && last.speaker === speaker && text.length > last.text.length && text.startsWith(last.text)) this.history.pop(); // the rest of a line that paused halfway
-    this.history.push({ speaker, to, text, translation });
+    this.history.push(line);
     // Starting over costs one longer reading, so it happens rarely and drops a lot at once.
     if (this.history.length > MAX_HISTORY || this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0) > MAX_TOKENS) {
       this.cast = null;

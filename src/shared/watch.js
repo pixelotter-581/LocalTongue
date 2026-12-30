@@ -28,6 +28,8 @@ const SMALL = 0.04; // share of the cells that a blinking arrow may take up
 const SIGN = 10; // cells that such a sign right behind the text may take up
 const STIRRED = 0.1; // share of the picture beside the text that changes when the scene moves
 const FINISHED = /[.!?…。！？♪~～"”’」』)\]*—–-]\s*$/;
+/** Is nothing more to come? Answers rarely end with a full stop, but they are not typed out letter by letter either. */
+const whole = (found) => Boolean(found.answers) || FINISHED.test(found.text);
 
 /** The letters alone, for comparing. */
 const bare = (text = '') => text.replace(/[^\p{L}\p{N}]/gu, '');
@@ -63,7 +65,7 @@ export class Watcher {
     if (image) this.#look(image, now);
     if (this.busy || !this.small) return;
     const steady = this.steady = this.#steady();
-    if (this.pending && now - this.pendingAt >= DONE && FINISHED.test(this.pending.text) && this.#complete()) this.#line(this.pending);
+    if (this.pending && now - this.pendingAt >= DONE && whole(this.pending) && this.#complete()) this.#line(this.pending);
     if (image && this.mix && this.shown) {
       // A light in front of a letter does no harm here, only a change of the text does.
       if (!this.letters || !this.atRead?.letters || this.#gone(this.letters, 0.12)) this.mix = null;
@@ -251,8 +253,13 @@ export class Watcher {
     this.empty = 0;
     const slips = this.slips;
     this.slips = 0;
-    // The letters have not changed, so a different reading is a slip, unless it comes twice.
-    if (this.shown && unchanged && !found.answers && !this.#same(this.sent, found) && (similarity(this.sent.text, found.text) > 0.7 || !(before && this.#same(before, found)))) return;
+    // The letters have not changed since the last reading, so a different one is a slip, unless it comes twice. If it is almost the same,
+    // it is one even then. Only a choice that has closed leaves almost the same text behind: a long question without its short answers.
+    if (this.shown && unchanged && !found.answers && !this.#same(this.sent, found)) {
+      const twice = Boolean(before) && this.#same(before, found);
+      if (this.sent.answers && !twice) this.slips = slips + 1; // look again soon
+      if (!twice || (!this.sent.answers && similarity(this.sent.text, found.text) > 0.7)) return;
+    }
     if (this.sent && this.#same(this.sent, found)) {
       this.pending = null;
       // Did a row look different, but nothing else has been selected? Then the scene shines through, and there is less hurry the next time.
@@ -272,7 +279,7 @@ export class Watcher {
     if (this.shown || (this.kept && !goesOn)) { this.shown = false; this.kept = goesOn; this.emit({ type: 'typing', goesOn }); }
     this.pending = found;
     this.pendingAt = at;
-    const finished = FINISHED.test(found.text);
+    const finished = whole(found);
     // Behind some texts the picture has the colour of the letters; there, equal readings have to do.
     if ((finished && now - at >= DONE && this.#complete()) || (before && this.before.since === before.since && at - before.since >= (finished ? 140 : 260))) this.#line(found);
   }

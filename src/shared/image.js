@@ -128,27 +128,97 @@ function around({ data, width, height }, box, pad) {
   return { x0, x1, y0, y1, bg, same, spread: spread / (edge[0].length * 3) };
 }
 
+/** Characters with a stroke along all four sides. Between U+56D7 and U+571E stand all those with a frame around them. */
+const CLOSED = /^[ロ口日曰目田四西酉面画函冒昌晶吕呂留\u56d7-\u571e]$/u;
+/**
+ * Does something begin between this edge and the letters: a bar that is hardly larger than they are, or a frame? r: the edge, and its colour; closer: colours seen most a little further in.
+ * Returns { bg, bar, x0, x1, y0, y1, size }: the ground right behind the letters, whether it is another one than outside, where it is, and on how many pixels it can be seen; or null.
+ */
+function behind({ data, width }, r, closer = [], text = '') {
+  const w = r.x1 - r.x0 + 1, h = r.y1 - r.y0 + 1, at = (x, y) => ((r.y0 + y) * width + r.x0 + x) * 4;
+  const near = (x, y, c, by) => { const i = at(x, y); return Math.abs(data[i] - c[0]) <= by && Math.abs(data[i + 1] - c[1]) <= by && Math.abs(data[i + 2] - c[2]) <= by; };
+  const same = (a, b) => a.every((v, k) => Math.abs(v - b[k]) <= 35), result = (bg, bar, size, x0, x1, y0, y1) => ({ bg, bar, size, x0: r.x0 + x0, x1: r.x0 + x1, y0: r.y0 + y0, y1: r.y0 + y1 });
+  /** The first and the last row and column with more than one pixel of this colour, or of any other, and more than this share of their length. */
+  const extent = ([a, c, d], by, other, high, wide) => {
+    const rows = new Uint16Array(h), columns = new Uint16Array(w);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0, i = at(0, y); x < w; x++, i += 4) if ((Math.abs(data[i] - a) <= by && Math.abs(data[i + 1] - c) <= by && Math.abs(data[i + 2] - d) <= by) !== other) { rows[y]++; columns[x]++; }
+    }
+    const ends = (list, least) => [list.findIndex((n) => n > Math.max(1, least)), list.findLastIndex((n) => n > Math.max(1, least))];
+    return { rows, columns, y: ends(rows, high * w), x: ends(columns, wide * h) };
+  };
+  /** The colour that two rows show most, between two columns. */
+  const typical = (rows, from, to) => [0, 1, 2].map((k) => { const v = []; for (const y of rows) for (let x = from; x <= to; x++) v.push(data[at(x, y) + k]); return median(v); });
+  const { y: [top, bottom], x: [left, right] } = extent(r.bg, 35, true, 0.1, 0.1);
+  if (top < 0 || left < 0 || bottom - top < 6 || right - left < 6) return null;
+
+  /** A bar runs along its upper and lower side without a gap, and shows above or below every letter. Bold type covers as much, but between the letters there is the ground. */
+  const look = (colour) => {
+    if (same(colour, r.bg)) return null;
+    // Narrow enough to leave the ground out.
+    const by = Math.min(40, 0.6 * Math.max(...colour.map((v, k) => Math.abs(v - r.bg[k])))), own = extent(colour, by, false, 0.25, 0), [t, b] = own.y, [l, q] = own.x, wide = q - l + 1, high = b - t + 1;
+    if (t < 0 || l < 0 || high < 0.7 * (bottom - top + 1)) return null;
+    const least = (list, i, j) => Math.min(Math.max(list[i], list[i + 1]), Math.max(list[j], list[j - 1])), single = wide <= 1.6 * high;
+    let gaps = 0, all = 0;
+    for (let x = l; x <= q; x++) { all += own.columns[x]; if (!own.columns[x] && near(x, t, r.bg, 60) && near(x, b, r.bg, 60)) gaps++; }
+    // Letters that reach one of its sides cover some of it there.
+    if (gaps > 0.01 * wide || Math.max(own.rows[t], own.rows[t + 1], own.rows[b], own.rows[b - 1]) <= 0.8 * wide || least(own.rows, t, b) <= (single ? 0.8 : 0.5) * wide) return null;
+    // Right inside of a frame, or of a line above and one below, nothing of its colour is left on any of the four sides.
+    const m = Math.max(3, Math.round(0.2 * high)), share = (row, k, c = colour, off = by) => { let n = 0, z = 0; for (let i = (row ? l : t) + m; i <= (row ? q : b) - m; i++, z++) n += row ? near(i, k, c, off) : near(k, i, c, off); return z ? n / z : 1; };
+    const [y0, y1, x0, x1] = [[true, t, 1], [true, b, -1], [false, l, 1], [false, q, -1]].map(([row, k, step]) => { for (let n = 0; n < 0.3 * high && share(row, k) > 0.8; n++) k += step; return [k, k + step].find((i) => share(row, i) <= 0.01) ?? -1; });
+    const letter = CLOSED.test(text);
+    if (y0 >= 0 && y1 > y0 + 4 && x0 >= 0 && x1 > x0 + 4) {
+      const right = (k) => typical([y0 + k, y1 - k], l + m, q - m), far = (c) => c.reduce((sum, v, k) => sum + Math.abs(v - r.bg[k]), 0);
+      let bg = right(1);
+      const further = far(bg) > far(colour), mixed = alike(r.bg, bg, colour);
+      // Next to a soft edge there is a mixture of both.
+      if (mixed && further && !same(bg, colour)) return look(bg);
+      if (mixed && !further && same(right(2), r.bg)) bg = r.bg;
+      let some = 0;
+      for (let y = y0 + 2; y <= y1 - 2; y++) for (let x = x0 + 2; x <= x1 - 2; x++) some += !near(x, y, bg, 60);
+      const size = (y1 - y0 + 1) * (x1 - x0 + 1) - some;
+      if (some < 0.02 * (y1 - y0) * (x1 - x0)) return null; // empty: the strokes of "口" or "二"
+      // The strokes of "国" are such a frame, too. In a bar they stand out more than it does.
+      if (letter && further && !same(bg, colour)) return result(colour, true, all, l, q, t, b);
+      if (letter && (mixed || same(bg, colour))) return result(r.bg, false, size, x0, x1, y0, y1);
+      if (!same(bg, colour)) return result(bg, !same(bg, r.bg), size, x0, x1, y0, y1);
+    }
+    // Between underlined letters and the line there is an empty row. In a bar letters with their shadows may fill one, but they are never missing in it.
+    if (!single) for (let y = t + 1; y < b; y++) if (share(true, y) <= 0.01 && share(true, y, r.bg, 60) > 0.85) return null;
+    // A single letter has no gaps, but only few run along all four sides, as "日" does.
+    return !single || (least(own.columns, l, q) > 0.8 * high && (text ? !letter : all > 0.6 * wide * high)) ? result(colour, true, all, l, q, t, b) : null;
+  };
+  // Its outermost rows may be mixed with the ground or belong to something else, and further in the letters may cover it.
+  return [typical([top, bottom], left, right), typical([top + 1, bottom - 1], left + 1, right - 1), ...closer].map(look).reduce((best, one) => (one && one.size > (best?.size ?? 0) ? one : best), null);
+}
+
 /**
  * Colours of a piece of text: the background around it, the letters, and how even the
  * background is. The overlay uses them to look as if the game itself had drawn the translation.
+ * box.text: what stands there, if that is known already. tight: there is no more room around the letters; calm: right at the letters the ground is even, though a little further out something else may begin
  */
 export function textColors(img, box) {
   const { data, width } = img;
   // If that edge runs over something else, such as the border of a button, go closer to the letters.
   const pads = [Math.max(2, Math.round(box.h * 0.12)), 0, -Math.round(box.h * 0.1)], tries = [around(img, box, pads[0])];
   while (tries.at(-1).spread > EVEN && tries.length < pads.length) tries.push(around(img, box, pads[tries.length]));
+  // It may also run along a frame or beside the end of a bar for the most part.
+  if (tries.length === 1 && tries[0].spread > 11) { const closer = around(img, box, 0); if (closer.spread <= 5 && closer.bg.some((v, k) => Math.abs(v - tries[0].bg[k]) > 35)) tries.push(closer); }
   // A bar behind a selected entry may be hardly larger than the letters. Then that edge lies outside of it, and only further in the colour of the bar appears.
-  if (!(tries.length > 1 && tries.at(-1).spread <= EVEN) && tries[0].spread < 45 && box.w > 1.3 * box.h) {
-    // That far in, the edge runs through some of the letters. The bar is what most of it shows, on all four sides.
-    const bar = [0.1, 0.16, 0.22].map((k) => around(img, box, -Math.round(box.h * k))).find((r) => r.same > 0.6 && r.bg.some((v, k) => Math.abs(v - tries[0].bg[k]) > 35));
-    if (bar) tries.push({ ...bar, spread: Math.min(bar.spread, 11) });
-  }
+  const closer = () => [0.1, 0.16, 0.22].map((k) => around(img, box, -Math.round(box.h * k))).filter((r) => r.same > 0.5).map((r) => r.bg);
+  const inner = (tries.length === 1 || tries.at(-1).spread > EVEN) && tries[0].spread < 45 && box.w > 0.8 * box.h ? behind(img, tries[0], closer(), box.text) : null;
+  if (inner?.bar) tries.push({ ...around(img, box, -Math.round(box.h * 0.1)), bg: inner.bg, spread: Math.min(tries[0].spread, 11) });
   const tight = tries.length > 1 && tries.at(-1).spread <= EVEN; // there is no more room around the letters
-  const { x0, x1, y0, y1, bg, spread } = tight ? tries.at(-1) : tries[0];
+  const { bg, spread, ...edge } = tight ? tries.at(-1) : tries[0];
+  const x0 = Math.max(edge.x0, inner?.x0 ?? 0), y0 = Math.max(edge.y0, inner?.y0 ?? 0), x1 = Math.min(edge.x1, inner?.x1 ?? Infinity), y1 = Math.min(edge.y1, inner?.y1 ?? Infinity);
+  // The edge may run half over the end of the bar, or over the bar behind the next row. That says nothing about the ground of this one.
+  const calm = spread <= 11 || pads.slice(1).map((pad) => around(img, box, pad)).some((r) => r.spread <= 5 && r.bg.every((v, k) => Math.abs(v - bg[k]) < 20));
   // Letters: the pixels farthest from the background; take the median of the top 12 percent.
   const px = [];
-  const sx = Math.max(1, Math.floor((x1 - x0) / 160)), sy = Math.max(1, Math.floor((y1 - y0) / 40));
-  for (let y = y0; y <= y1; y += sy) {
+  // Not at the very top and bottom, where the bar behind the next row may reach into the box. In a short word it would cover more than the letters.
+  const first = Math.max(y0, Math.ceil(box.y + 0.08 * box.h)), end = Math.min(y1, Math.floor(box.y + 0.92 * box.h));
+  const sx = Math.max(1, Math.floor((x1 - x0) / 160)), sy = Math.max(1, Math.floor((end - first) / 40));
+  for (let y = first; y <= end; y += sy) {
     for (let x = x0; x <= x1; x += sx) {
       const i = (y * width + x) * 4;
       const d = Math.abs(data[i] - bg[0]) + Math.abs(data[i + 1] - bg[1]) + Math.abs(data[i + 2] - bg[2]);
@@ -166,7 +236,35 @@ export function textColors(img, box) {
   const core = top.slice(0, Math.max(4, Math.floor(top.length / 3)));
   if (alike(bg, middle(top), middle(core))) top = core;
   const fg = middle(top);
-  return { bg, fg, tight, spread: Math.round(spread), contrast: Math.round(top.length ? median(top.map((p) => p[0])) / 3 : 0) };
+  return { bg, fg, tight, calm, spread: Math.round(spread), contrast: Math.round(top.length ? median(top.map((p) => p[0])) / 3 : 0) };
+}
+
+/**
+ * Single Chinese characters that stand one below the other, "是" above "否", are found as one tall box, like a text that is written downwards.
+ * Returns the place of each, or null if there are no even gaps between them.
+ */
+export function stacked(img, box) {
+  if (box.h < 1.6 * box.w) return null;
+  const { data, width, height } = img, { bg, fg } = textColors(img, box), least = Math.max(48, 0.35 * Math.max(...fg.map((v, k) => Math.abs(v - bg[k]))));
+  const x0 = Math.max(0, Math.round(box.x)), x1 = Math.min(width, Math.round(box.x + box.w)), y0 = Math.max(0, Math.round(box.y)), y1 = Math.min(height, Math.round(box.y + box.h)), inked = [];
+  for (let y = y0; y < y1; y++) {
+    let some = false;
+    for (let x = x0, i = (y * width + x0) * 4; x < x1 && !some; x++, i += 4) some = Math.abs(data[i] - bg[0]) > least || Math.abs(data[i + 1] - bg[1]) > least || Math.abs(data[i + 2] - bg[2]) > least;
+    inked.push(some);
+  }
+  for (let n = 2; inked.length / n > 0.8 * box.w; n++) {
+    const pitch = inked.length / n, ends = [0];
+    for (let k = 1; k < n; k++) {
+      const near = Array.from({ length: Math.ceil(0.5 * pitch) }, (_, i) => Math.round(k * pitch + (i % 2 ? 1 : -1) * Math.ceil(i / 2))); // the nearest first
+      ends.push(near.find((y) => inked[y] === false));
+    }
+    ends.push(inked.length);
+    if (ends.includes(undefined)) continue;
+    // Each fills about a square. Two of them, or one and a half, are higher.
+    const high = ends.slice(1).map((end, k) => { const part = inked.slice(ends[k], end); return part.lastIndexOf(true) - part.indexOf(true) + 1; });
+    if (high.every((h, k) => h < 0.92 * box.w && inked.slice(ends[k], ends[k + 1]).includes(true))) return high.map((_, k) => { const h = Math.min(pitch, box.w); return { ...box, y: box.y + (k + 0.5) * pitch - h / 2, h }; });
+  }
+  return null;
 }
 
 /** Share of the pixels in this box that have about this colour. Quick, to notice that a row has taken on another look. */

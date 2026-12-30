@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BoxReader, Fixtures, Places } from '../src/worker/reader.js';
+import { textColors } from '../src/shared/image.js';
+import { colorDistance } from '../src/shared/layout.js';
 
 const WHITE = { fg: [248, 250, 250], bg: [60, 75, 72], contrast: 180, spread: 22 };
 const row = (text, x, y, w, h = 37, conf = 0.999) => ({ text, x, y, w, h, conf, color: WHITE, size: 28 });
@@ -83,14 +85,14 @@ test('a row that cannot be read makes the reader look for another script, but no
 });
 
 test('what stays while the lines change is not part of them, a line that is being typed out is', () => {
-  const f = new Fixtures(), names = new Set(['Sylvie']), menu = row('Back History Skip Auto', 445, 160, 320, 18), name = row('Sylvie', 238, 0, 100);
+  const f = new Fixtures(), names = new Set(['Sylvie']), menu = row('Map Quests Party Notes', 445, 160, 320, 18), name = row('Sylvie', 238, 0, 100);
   const read = (...texts) => f.without([name, ...texts.map((t, i) => row(t, 265, 44 + i * 30, 500, 28)), menu], names).map((l) => l.text);
   for (const second of ['but', 'but today I', 'but today I just could not', 'but today I just could not concentrate on it.']) assert.equal(read("Professor Eileen's lectures are interesting,", second).length, 4);
   read('Hi there! How was class?');
   assert.deepEqual(read('Sure! Let us go home.'), ['Sylvie', 'Sure! Let us go home.']);
   assert.deepEqual(read("Professor Eileen's lectures are interesting,", 'but today was different.'), ['Sylvie', "Professor Eileen's lectures are interesting,", 'but today was different.']);
   // Found in two pieces this time.
-  assert.deepEqual(f.without([name, row('Are you going home now?', 265, 44, 300), row('Back History', 445, 160, 120, 18), row('Skip Auto', 590, 160, 175, 18)], names).map((l) => l.text), ['Sylvie', 'Are you going home now?']);
+  assert.deepEqual(f.without([name, row('Are you going home now?', 265, 44, 300), row('Map Quests', 445, 160, 120, 18), row('Party Notes', 590, 160, 175, 18)], names).map((l) => l.text), ['Sylvie', 'Are you going home now?']);
   // Somebody else speaks for the first time, in the place where the first name has stood all along.
   assert.deepEqual(f.without([row('Eileen', 245, 0, 80), row('Have you done your homework?', 265, 44, 300)], names).map((l) => l.text), ['Eileen', 'Have you done your homework?']);
 });
@@ -113,6 +115,79 @@ test('where other lines come and go, nothing is taken for a button', () => {
   assert.deepEqual(read('Thank you, come again!', 'And take care on the road.'), ['Thank you, come again!', 'And take care on the road.']);
 });
 
+test('the same answers below several questions are no buttons, for they go away in between and come back together', () => {
+  const none = new Set(), rows = (texts) => texts.map((t, i) => row(t, i && /^(?:Trade|Refuse|Yes|No|Auto|Skip|Tell me more|W.*\?|Is it dangerous\?)$/.test(t) ? 94 : 54, 50 + i * 45, t.length * 16));
+  const f = new Fixtures(), read = (...texts) => f.without(rows(texts), none).map((l) => l.text);
+  const typed = (text, ...more) => { for (let n = 6; n < text.length; n += 6) read(text.slice(0, n)); return read(text, ...more); };
+  typed('Welcome to my shop.', 'What can I do for you?');
+  for (const [question, answer] of [['That sword costs 300 gold. Buy it?', 'Thank you very much!'], ['Would you like to equip it right now?', 'It suits you well.'], ['Do you need anything else today?', 'Then farewell, traveller.'], ['Save your progress before leaving?', 'Saved.']]) {
+    assert.deepEqual(typed(question, 'Trade', 'Refuse'), [question, 'Trade', 'Refuse']);
+    assert.deepEqual(typed(answer), [answer]);
+  }
+  // One question after the other, and nothing in between. The second answer is found a little later.
+  for (const question of ['Shall we trade with this village?', 'And what about the people beyond the river?', 'Will you have the old horse as well?', 'Is there anything else that you want?', 'And the ring that nobody wants to wear?']) {
+    typed(question, 'Trade');
+    assert.deepEqual(read(question, 'Trade', 'Refuse'), [question, 'Trade', 'Refuse']);
+  }
+  // One of them is always the same, the others are not.
+  for (const [question, more] of [['The miller would like to have your horse.', 'Tell me more'], ['Here is a ring that nobody wants to wear.', 'What is it worth?'], ['There is one last thing, an old book.', 'Who asks for it?'], ['I would not go there after dark.', 'Is it dangerous?'], ['The ferry leaves in an hour.', 'Where to?']]) assert.deepEqual(typed(question, more, 'Refuse'), [question, more, 'Refuse']);
+  // "Yes" and "No" stay, even if nobody has ever seen them go.
+  const h = new Fixtures();
+  for (const question of ['Are you ready for this?', 'Do you like to travel by night?', 'Would you rather stay at home?', 'Have you ever told a lie?', 'Is that your last word?']) assert.deepEqual(h.without(rows([question, 'Yes', 'No']), none).map((l) => l.text), [question, 'Yes', 'No']);
+  // Two buttons that are always there, though now and then one is not found.
+  const g = new Fixtures(), see = (...texts) => g.without(rows(texts), none).map((l) => l.text);
+  for (const text of ['Where have you been all this time?', 'I was looking for you everywhere.', 'Let us go home now, it is late.', 'Nobody has seen her since then.']) { see(text.slice(0, 8), 'Auto', 'Skip'); see(text.slice(0, 20), 'Auto'); see(text, 'Auto', 'Skip'); }
+  assert.deepEqual(see('Are you sure about that?', 'Auto', 'Skip'), ['Are you sure about that?']);
+  // Later the game shows a map with other names, and afterwards the buttons are back.
+  for (const place of ['Old harbour', 'Lighthouse', 'Market place', 'Smugglers cave']) see(place, 'Press A to travel');
+  assert.deepEqual(see('What a long way that was.', 'Auto', 'Skip'), ['What a long way that was.']);
+});
+
+test('a sign that comes and goes alone at the end of every line is a button', () => {
+  const none = new Set(), lines = [['It has been such a long time since you', 'left this town without a word.'], ['The harbour is empty now, and most of the', 'people I knew have gone away.'], ['Only the old lighthouse keeper still comes', 'down to the market on Fridays.'], ['He told me that a ship was seen last night', 'close to the northern rocks.'], ['Nobody believes him, of course, for he has', 'said the same thing every winter.'], ['But this time I found a wet footprint on', 'the stairs of the chapel.'], ['Come with me and I will show you where it', 'is before the rain washes it off.']];
+  for (const x of [820, 60]) {
+    const f = new Fixtures(), next = row('Next', x, 160, 60), at = (texts) => texts.map((t, i) => row(t, 60, 24 + 46 * i, t.length * 14)), read = (texts, ...more) => f.without([...at(texts), ...more], none).map((l) => l.text);
+    // At every third line the player clicks before it is complete, so the sign is not there.
+    const last = lines.map(([a, b], n) => { read([a.slice(0, 20)]); read([a, b.slice(0, 15)]); return n % 3 === 2 ? null : read([a, b], next); });
+    assert.deepEqual(last.at(-1), lines.at(-1), `at ${x}`);
+  }
+  // Text that is there within a moment: the second row has come together with the sign. That does not make an answer of it.
+  const g = new Fixtures(), read = (texts, ...more) => g.without([...texts.map((t, i) => row(t, 60, 24 + 46 * i, t.length * 14)), ...more], none).map((l) => l.text), next = row('Next', 60, 160, 60);
+  for (const [n, [a, b]] of [...lines, ...lines.map(([a, b]) => [b, a])].entries()) { read(n % 2 ? [a] : [a, b.slice(0, 12)]); read([a, b], next); }
+  assert.deepEqual(read(['Nobody has seen him since that day in May.'], next), ['Nobody has seen him since that day in May.']);
+});
+
+test('small grey buttons that are only overlooked have not gone away', () => {
+  // Two grey patches where the buttons are, one below the other; everything else is dark.
+  const image = { width: 600, height: 200, data: new Uint8ClampedArray(600 * 200 * 4).fill(20) }, GREY = { ...WHITE, fg: [150, 150, 150], bg: [20, 20, 20] };
+  const paint = (x, y, w, h, v) => { for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i += 3) image.data.fill(v, (j * 600 + i) * 4, (j * 600 + i) * 4 + 3); };
+  const button = (text, y) => ({ ...row(text, 100, y, 60, 20), color: GREY }), wares = button('Wares', 120), rumours = button('Rumours', 160), none = new Set();
+  const see = (f, text, ...more) => f.without([row(text, 40, 40, text.length * 12), ...more], none, image).map((l) => l.text);
+  const texts = ['Where have you been all this time?', 'I was looking for you everywhere.', 'Let us go home now, it is late.', 'Nobody has seen her since then.', 'Perhaps the captain knows more?', 'Never mind, forget what I said!', 'Quick, somebody is coming here.'];
+  // Below every other text neither of them is found.
+  const all = (gone, other = []) => { const f = new Fixtures(); let left; for (const [i, t] of texts.entries()) { for (const y of [120, 160]) paint(100, y, 60, 20, i % 2 && gone ? 20 : 150); left = i % 2 ? see(f, t, ...other) : see(f, t, wares, rumours); } return left; };
+  assert.deepEqual(all(false), [texts[6]], 'the picture shows them all the time');
+  assert.deepEqual(all(true), [texts[6], 'Wares', 'Rumours'], 'they had really gone');
+  // The next text stands where they were, and its letters have the same colour.
+  const over = [120, 160].map((y, i) => row(['that is what everybody says who comes', 'from the other side of the river'][i], 40, y, 520, 24));
+  assert.deepEqual(all(false, over), [texts[6], 'Wares', 'Rumours'], 'other text has taken their place');
+});
+
+test('the button bar of a visual novel is left out from the first line on', () => {
+  const f = new Fixtures(), none = new Set(), bar = [['Back History', 400, 110], ['Skip', 530, 38], ['Auto', 584, 38], ['Save Q.Save', 637, 110], ['Q.Load Prefs', 761, 110]].map(([t, x, w]) => row(t, x, 162, w, 16));
+  assert.deepEqual(f.without([row('Hi there! How was class?', 265, 44, 276, 26), ...bar], none).map((l) => l.text), ['Hi there! How was class?']);
+  assert.deepEqual(f.without([row('Good.', 265, 44, 60, 26), bar[2], row('Q.LoadPrefs', 760, 161, 112, 18)], none).map((l) => l.text), ['Good.'], 'and also if only some of the buttons are found later on');
+  // Beside the name, or beside the last row of the text.
+  const g = new Fixtures(), at = (y) => bar.map((b) => ({ ...b, y })), see = (rows, y) => g.without([...rows, ...at(y)], none).map((l) => l.text);
+  for (const [name, line] of [['Mara', 'Hi there! How was class?'], ['Jonas', 'Wait for me, both of you!'], ['Mara', 'We are waiting for you.']]) assert.deepEqual(see([row(name, 60, 14, 80, 24), row(line, 60, 60, 400, 28)], 18), [name, line]);
+  const h = new Fixtures(), low = (...rows) => h.without([...rows.map((t, i) => row(t, 60, 20 + 46 * i, t.length * 13, 28)), ...at(116)], none).map((l) => l.text);
+  for (const rows of [['I have been looking for you', 'since the first lesson, but', 'nobody knew where you were.'], ['Then go, but promise me', 'that you will wait there until I', 'come'], ['Stay where you are until I', 'have found the others and', 'back.'.replace('b', 'B')], ['So what is it this time?', 'Another one of those', 'books?']]) assert.deepEqual(low(...rows), rows);
+  // They do not take the place of what has to be remembered: the question above has been there all the time, the answers have not.
+  const q = 'What do you want to know?', k = new Fixtures(), page = (...rows) => k.without([...rows.map((t, i) => row(t, 60, 20 + 42 * i, t.length * 12, 26)), ...bar.map((b) => ({ ...b, y: 266 }))], none).map((l) => l.text);
+  for (const line of ['It has been raining for three days now.', 'Nobody has crossed it since last night.']) for (let n = 8; n < line.length + 4; n += 4) page(line.slice(0, n));
+  for (const topics of [['Who built this tower?', 'Where is your brother?'], ['How old is the bridge?', 'What do you sell here?'], ['Have you seen a grey cat?', 'Is there an inn nearby?'], ['Why is the gate closed?', 'Can I borrow your boat?']]) for (let n = 0; n < 4; n++) assert.deepEqual(page(q, ...topics), [q, ...topics]);
+});
+
 test('buttons are noticed as well below lines that are typed out behind a name', () => {
   const f = new Fixtures(), names = new Set(['Sylvie']), name = row('Sylvie', 238, 0, 100), menu = row('Save Load Auto', 445, 160, 320, 18), place = (t) => row(t, 20, 0, t.length * 14, 24);
   const type = (text, where = 'Old harbour') => { let left; for (let n = 0; n <= text.length; n += 4) left = f.without([name, ...(n ? [row(text.slice(0, n), 265, 44, n * 14)] : []), menu, place(where)], names).map((l) => l.text); return left; };
@@ -120,4 +195,51 @@ test('buttons are noticed as well below lines that are typed out behind a name',
   assert.deepEqual(type('Come on, before it gets dark again!!'), ['Sylvie', 'Come on, before it gets dark again!!']);
   // The sign with the name of the place changes. Nothing but signs has ever stood there.
   assert.deepEqual(type('Here we are, and nobody is there, or?', 'Library'), ['Sylvie', 'Here we are, and nobody is there, or']);
+});
+
+test('what shows how far text reaches here is other text, not the one that stands there now', async () => {
+  let now = [];
+  const reader = new BoxReader({ async read() { return { lines: now, recogniser: 'main' }; }, async readIn() { return []; } }), YELLOW = { ...WHITE, fg: [250, 220, 60] };
+  const read = async (...rows) => { now = rows.map(([text, color = WHITE], i) => ({ ...row(text, 40, 20 + 45 * i, text.length * 13), color, size: 27 })); const f = await reader.read(picture(20, 1000, 260)); return f.answers?.map((a) => a.text) ?? f.text; };
+  const lie = '(Lie) I have never seen that man before in my life', truth = '(Truth) He came here two nights ago', nothing = '(Say nothing)', question = 'How do you answer?';
+  // Nobody has noticed that this is a choice, because the selected answer has faded in without its colour.
+  assert.equal(typeof await read([question], [lie], [truth], [nothing]), 'string');
+  assert.equal(typeof await read([question], [lie.slice(0, 30)]), 'string');
+  for (const n of [0, 1, 2]) assert.deepEqual(await read([question], ...[lie, truth, nothing].map((t, i) => [t, i === n ? YELLOW : WHITE])), [question, lie, truth, nothing], `answer ${n + 1}`);
+  // Other text has come as far: now there was no room left behind the long row.
+  await read(['Nobody in this town would ever tell you what they have'], ['seen that night.']);
+  assert.deepEqual(await read([question], [lie, YELLOW], ['Honestly not.', YELLOW], [truth], [nothing]), [question, `${lie} Honestly not.`, truth, nothing]);
+});
+
+test('a page that lay here before the game does not show how far the text of the game reaches', async () => {
+  let now = [];
+  const reader = new BoxReader({ async read() { return { lines: now, recogniser: 'main' }; }, async readIn() { return []; } }), LIGHT = { fg: [248, 250, 250], bg: [20, 20, 20], contrast: 220, spread: 2, calm: true };
+  const image = () => ({ width: 1000, height: 200, data: new Uint8ClampedArray(1000 * 200 * 4).fill(20) });
+  const read = async (rows, patch) => { now = rows.map(([text, x, w], i) => ({ ...row(text, x, 30 + 40 * i, w, 30), color: LIGHT, size: 24 })); const i = image(); if (patch) for (let y = patch; y < patch + 18; y++) i.data.fill(200, (y * 1000 + 205) * 4, (y * 1000 + 220) * 4); const f = await reader.read(i); return f.answers ? f.answers.map((a) => a.text) : f.text; };
+  // Rows of a page, cut off by the frame or beginning somewhere else.
+  await read([['the quick brown fox jumps over the lazy dog while nobody is looking at', 0, 1000], ['another row of that page that reaches quite far to the right', 90, 860], ['and one that ends in the frame', 400, 560]]);
+  // The edge of a table shines through the box, in front of the second row.
+  assert.equal(await read([["It's only when I hear the sounds of supplies being", 240, 500], ["put away that I realize that it's over.", 240, 330]], 76), "It's only when I hear the sounds of supplies being put away that I realize that it's over.");
+});
+
+test('an answer behind an arrow takes on its new colour, although its letters are not read again', async () => {
+  const width = 400, height = 160, WHITE = [240, 240, 240], YELLOW = [255, 210, 60];
+  // Two rows of strokes, and in front of the first one a triangle that is read as a part of the row.
+  const draw = (first) => {
+    const data = new Uint8ClampedArray(width * height * 4).fill(30), dot = (x, y, c) => data.set([...c, 255], (y * width + x) * 4);
+    for (const [top, colour] of [[30, first], [80, WHITE]]) for (let s = 0; s < 18; s++) for (let y = top; y < top + 28; y++) for (let x = 60 + s * 12; x < 66 + s * 12; x++) dot(x, y, colour);
+    for (let x = 34; x < 50; x++) for (let y = 32 + Math.floor((x - 34) / 1.4); y < 56 - Math.floor((x - 34) / 1.4); y++) dot(x, y, first);
+    return { data, width, height };
+  };
+  const line = (text, x, y, w, image) => { const box = { x, y, w, h: 32 }; return { text, conf: 0.99, ...box, color: textColors(image, box), size: 24 }; };
+  let lines = null, again = 0;
+  const reader = new BoxReader({
+    async read(image) { lines ??= [line('Open the door', 34, 28, 242, image), line('Go back home', 60, 78, 216, image)]; return { lines, recogniser: 'main' }; },
+    async from(image, row, x) { again++; return { ...row, x, w: row.x + row.w - x, text: 'Open the door' }; },
+    async readIn() { return []; },
+  });
+  const fg = async (colour) => (await reader.read(draw(colour))).answers?.find((b) => b.text === 'Open the door')?.color.fg;
+  assert.ok(colorDistance(await fg(WHITE), WHITE) < 30);
+  assert.ok(colorDistance(await fg(YELLOW), YELLOW) < 30, 'the new colour');
+  assert.equal(again, 1);
 });

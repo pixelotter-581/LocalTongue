@@ -1,10 +1,13 @@
 // Draws translations. The window lets all clicks through and does not appear in screen captures,
 // so the program keeps reading the original text underneath.
 import { colours, fitSize, readingTime } from './fit.js';
+import { LANGUAGES } from '../shared/languages.js';
 
 const stage = document.getElementById('stage'), backs = document.getElementById('backs'), subs = document.getElementById('subtitles');
 const css = ([r, g, b], a = 1) => `rgba(${r},${g},${b},${a})`;
 const el = (cls, text) => { const e = document.createElement('div'); e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+/** Full stops, names in Latin letters and numbers only stand where they belong if the direction of the writing is known. */
+const inLanguage = (e, lang) => { e.lang = lang ?? ''; e.dir = LANGUAGES[lang]?.rtl ? 'rtl' : 'ltr'; };
 let patch = null;
 const clear = () => { stage.replaceChildren(); backs.replaceChildren(); };
 function lay({ x, y, w, h, width, height, data }) {
@@ -20,7 +23,7 @@ let received = 0; // number of the newest message, so that the program knows wha
 window.lt.on('dialogue', (d, count) => {
   received = count;
   if (!d) { clear(); patch = null; return; }
-  const { box, nameBox, limit, lineHeight, type, style, size, lang, rtl } = d;
+  const { box, nameBox, limit, lineHeight, type, style, size, lang } = d;
   // Just after a move this window still reports its old size, so the program sends the new one.
   const { width: innerWidth, height: innerHeight } = d.window;
   if (!patch || patch.id !== d.id) {
@@ -36,8 +39,7 @@ window.lt.on('dialogue', (d, count) => {
   }
   const { root, name, text } = patch;
   const c = colours(d.color, style, patch.bare);
-  root.lang = lang;
-  root.dir = rtl ? 'rtl' : 'ltr';
+  inLanguage(root, lang);
   root.style.background = css(c.bg, c.alpha);
   root.style.color = css(c.fg);
   root.style.textShadow = c.edge ?? '';
@@ -103,7 +105,7 @@ function items(d) {
     const bare = Boolean(b.patch) && d.style === 'blend', c = colours(b.color, d.style, bare);
     if (bare) lay(b.patch);
     const root = el(`patch item${b.lines > 1 ? ' wraps' : ''}`, b.text);
-    root.lang = d.lang;
+    inLanguage(root, d.lang);
     const pad = b.color?.tight ? 0 : Math.max(3, b.lineHeight * 0.16);
     // How much wider than the original may the translation be without running into the next text?
     const free = (room, edge) => Math.max(0, Math.min(edge, room === null ? edge : room - 0.5 * b.lineHeight));
@@ -129,9 +131,11 @@ let timers = [];
 window.lt.on('subtitle', (d, count) => {
   received = count;
   if (!d) { subs.replaceChildren(); timers.forEach(clearTimeout); timers = []; return; }
-  if (d.id && subs.lastElementChild?.dataset.id === String(d.id)) return fill(subs.lastElementChild, d);
+  // A note may have come below it in the meantime.
+  const growing = d.id && [...subs.children].find((e) => e.dataset.id === String(d.id));
+  if (growing) return fill(growing, d);
   for (const old of subs.children) old.classList.add('older');
-  while (subs.children.length > 1) subs.firstElementChild.remove();
+  while (subs.children.length > 2) subs.firstElementChild.remove();
   const e = el(`subtitle${d.note ? ' note' : ''}`);
   e.dataset.id = d.id ?? '';
   subs.append(e);
@@ -148,14 +152,16 @@ function hug(e) {
 
 function fill(e, d) {
   e.replaceChildren(document.createTextNode(d.text));
-  if (d.original) { const o = el('original', d.original); e.prepend(o); }
-  e.lang = d.lang ?? '';
+  if (d.original) { const o = el('original', d.original); o.dir = 'auto'; e.prepend(o); }
+  inLanguage(e, d.lang);
   e.style.fontSize = `${d.size}px`;
   e.style.background = `rgba(10,11,16,${d.background})`;
   hug(e);
+  // When people answer each other quickly, three subtitles stand there at once, so that nobody has to hurry. Two if they are long.
+  if (subs.children.length > 2 && subs.offsetHeight > innerHeight) subs.firstElementChild.remove();
   clearTimeout(e.timer);
   if (d.final) {
-    e.timer = setTimeout(() => { e.remove(); if (!subs.children.length) window.lt.call('overlay-empty', received); }, readingTime(d.text) + (d.extra ?? 0));
+    e.timer = setTimeout(() => { e.remove(); if (!subs.children.length) window.lt.call('overlay-empty', received); }, readingTime(d.text));
     timers.push(e.timer);
   }
 }

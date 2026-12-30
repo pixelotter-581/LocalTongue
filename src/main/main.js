@@ -3,7 +3,7 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { alreadyIn, fromLocale, guessSource, LANGUAGES } from '../shared/languages.js';
+import { alreadyIn, fromLocale, guessSource, LANGUAGES, script } from '../shared/languages.js';
 import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
@@ -118,6 +118,7 @@ function clearDialogue() {
 }
 
 async function onText(event) {
+  if (!state.watching || state.hidden) return; // read just before the player pressed the key
   if (event.type !== 'line') {
     // The game goes on typing after it: this translation stays in its place, or is finished, until more than that is ready.
     if (event.goesOn && current) { current.goesOn = true; timing('goes on'); return; }
@@ -247,15 +248,20 @@ async function drawDialogue(me, text, name) {
   dialogueOverlay.send('dialogue', {
     id: me.id, still: Boolean(me.before), text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
-    patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang, rtl: LANGUAGES[lang].rtl,
+    patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang,
   });
 }
 
 /** The language of the game: as set by the player, or as far as its letters tell. */
 const sourceOf = (texts) => (settings.get('source') !== 'auto' ? settings.get('source') : guessSource(texts, state.source) || state.source);
+let latin = 0; // sentences in Latin letters in a row
 function noteSource(text) {
-  translator.source = sourceOf([text]);
-  if (settings.get('source') === 'auto' && translator.source !== state.source) update({ source: translator.source });
+  const auto = settings.get('source') === 'auto', kind = script(text);
+  latin = kind === 'latin' ? latin + (/\S\s+\S/.test(text) ? 1 : 0) : kind === 'none' ? latin : 0;
+  // Latin letters do not tell which language it is, but three sentences of them in a row tell that the one found before was wrong:
+  // until the game opened, another window may have stood there.
+  translator.source = auto && latin > 2 ? '' : sourceOf([text]);
+  if (auto && translator.source !== state.source) update({ source: translator.source });
 }
 
 function recogniser() {
@@ -290,7 +296,8 @@ async function frameText() {
   openGame(front.name);
   setWatching(true);
   // The one in front of all others may be a clock or a notification. Windows knows on which window the frame lies.
-  const here = front, d = display.bounds, under = await windowAt(screen.dipToScreenPoint({ x: Math.round(d.x + (area.x + area.w / 2) * d.width), y: Math.round(d.y + (area.y + area.h / 2) * d.height) }));
+  silent = 0;
+  const here = front, d = display.bounds, under = await windowUnder({ x: d.x + (area.x + area.w / 2) * d.width, y: d.y + (area.y + area.h / 2) * d.height });
   const game = windows.find((w) => numberOf(w) === under);
   if (front !== here || !game) return;
   framed = null;
@@ -324,58 +331,71 @@ async function openWindows() {
   return all && all.map((s) => ({ id: s.id, name: s.name.replace(/\s+/g, ' ').trim().slice(0, 80) })).filter(({ name }) => name && !NO_GAME.test(name));
 }
 
-let front = new Front(), framed = null, lookedAt = 0, standing = { key: '' };
+let front = new Front(), framed = null, lookedAt = 0, standing = { key: '' }, silent = 0;
 
 /** Another window than the one that was in front has turned out to be the game. */
 function itIs(game) {
   if (state.game && state.game === front.name && game.id !== front.id) { front.is(game); renameGame(game.name); }
 }
 
+/** The number of the window at this place, null if Windows does not say. silent: how often in a row it has not. Where PowerShell is forbidden it never does, and nobody has to wait for it. */
+async function windowUnder({ x, y }) {
+  const began = performance.now(), under = await windowAt(screen.dipToScreenPoint({ x: Math.round(x), y: Math.round(y) }));
+  silent = under ? 0 : silent + 1;
+  timing('under', { under, ms: Math.round(performance.now() - began) });
+  return under;
+}
+
 /** The number of the window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
-function windowUnder(event, windows, again) {
+function windowOf(event, windows, again) {
   const at = windows.findIndex((w) => w.id === front.id), key = windows.slice(0, at < 0 ? 3 : at).map((w) => w.id).join();
   if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) {
-    const { o, place } = frame(event), b = place(event.box), began = performance.now();
-    standing = { key, at: began, answer: windowAt(screen.dipToScreenPoint({ x: Math.round(o.x + b.x + b.w / 2), y: Math.round(o.y + b.y + b.h / 2) })) };
-    standing.answer.then((under) => timing('under', { under, ms: Math.round(performance.now() - began) }));
+    const { o, place } = frame(event), b = place(event.box);
+    standing = { key, at: performance.now(), answer: windowUnder({ x: o.x + b.x + b.w / 2, y: o.y + b.y + b.h / 2 }) };
   }
   return standing.answer;
 }
 
-/** The same, but if the game is missing, Windows is asked again: windows that do not answer within 50 ms are left out, and so may a game be while it loads. */
+/** The open windows. If the game is missing, Windows is asked again: windows that do not answer within 50 ms are left out, and so may a game be while it loads. */
 async function windowsAndGame() {
   for (let tries = 1; ; tries++) {
     const windows = await openWindows();
-    if (tries === 3 || !windows || !front.name || windows.some((w) => w.id === front.id || w.name === front.name)) return windows;
+    if (tries === 3 || !windows || front.id === null || windows.some((w) => w.id === front.id || w.name === front.name)) return windows;
     await pause(200);
   }
 }
 
 /** Does this text belong to the game, or to another window that lies over it? Windows is asked only if it looks different from the game's. */
 async function origin(event, again = false) {
+  const since = performance.now() - lookedAt;
   if (front.usual(event)) {
     // Now and then all the same, to know which windows are behind the game.
-    if (performance.now() - lookedAt > 30_000) lookAround();
+    if (since > 30_000) lookAround();
     return 'game';
   }
-  lookedAt = performance.now();
-  const windows = await windowsAndGame();
-  let where = front.where(windows), under = null;
-  if (windows && front.id !== null && windows[0]?.id !== front.id) {
-    under = await windowUnder(event, windows, again);
-    if (under) where = front.where(windows, under);
+  // The game goes by another title than the last time, or Windows does not answer. Then no line has to wait for what cannot be known.
+  if (silent > 1 || (front.id === null && front.missing)) {
+    if (since > 10_000) lookAround();
+    return 'unsure';
   }
-  // If Windows has not said it: with a second display, the browser is probably there and covers nothing.
-  return where === 'elsewhere' && !under && screen.getAllDisplays().length > 1 ? 'unsure' : where;
+  lookedAt = performance.now();
+  const drawn = framed, windows = await windowsAndGame(), where = front.where(windows);
+  if (where === 'game' || !windows || front.id === null) return where;
+  const under = await windowOf(event, windows, again), here = windows.find((w) => numberOf(w) === under);
+  // Windows had no answer when the frame was drawn. The first text in it is the game's, and so is what stands on the first window of those that were open then.
+  if (here && drawn && drawn === framed && (!front.looks.length || here.id === stillOpen(windows)?.id)) { framed = null; itIs(here); return front.where(windows, under); }
+  return front.where(windows, under);
 }
+
+/** The first of the windows that were open when the frame was drawn. A notification may have been in front of the game; it is soon gone, the game is not. */
+const stillOpen = (windows) => framed.windows.find((w) => windows.some((o) => o.id === w.id));
 
 async function lookAround() {
   lookedAt = performance.now();
   const windows = await windowsAndGame();
   if (!windows) return;
-  // A notification may have been in front of the game when the frame was drawn. By now it is gone, the game is not.
   if (framed && lookedAt - framed.at > 12_000) {
-    const game = framed.windows.find((w) => windows.some((o) => o.id === w.id));
+    const game = stillOpen(windows);
     framed = null;
     if (game) itIs(game);
   }
@@ -385,6 +405,8 @@ async function lookAround() {
 function openGame(name) {
   if (name === state.game && name) return;
   update({ game: name, source: '' });
+  latin = 0;
+  tongue = new Tongue(); // it may speak another language
   loadNames();
 }
 
@@ -419,6 +441,7 @@ translator.on('name', () => { saveGame(); sendNames(); });
 /** Names or terms have been changed by hand. */
 function corrected() {
   translator.corrected();
+  choice = null;
   saveGame();
   showAgain();
 }
@@ -478,7 +501,7 @@ async function subtitle(text, { at, end }) {
     return drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
   };
   try {
-    const out = await translator.line({ text, onText: (x) => show(x, false) });
+    const out = await translator.line({ text, heard: true, onText: (x) => show(x, false) });
     if (!out || !state.voices) return;
     timing('subtitle', { original: text, text: out.text, ms: Math.round(performance.now() - at), since: Math.round(performance.now() - end) });
     show(out.text, true);
@@ -493,7 +516,8 @@ async function drawSubtitle(data) {
   // 1/27 of the height is 40 pixels on a 1080p screen, a usual size for games.
   voiceOverlay.send('subtitle', { size: (d.height / 27) * settings.get('subtitleSize'), background: settings.get('subtitleBackground'), lang: target(), ...data });
 }
-const note = (text) => drawSubtitle({ text, note: true, final: true });
+// Both are in the language of the interface. A sample looks like a subtitle, to show what has been set.
+const sample = (text, more) => drawSubtitle({ text, final: true, lang: uiLanguage(), ...more }), note = (text) => sample(text, { note: true });
 
 // ---------------------------------------------------------------- whole screen, once
 
@@ -601,7 +625,7 @@ function startWorker() {
 
 function connect() {
   const { port1, port2 } = new MessageChannelMain();
-  worker.postMessage({ type: 'start', models: path.join(ROOT, 'models'), threads: threads() }, [port1]);
+  worker.postMessage({ type: 'start', models: path.join(ROOT, 'models'), threads: threads(), auto: recogniser() === 'auto' }, [port1]);
   capture.webContents.postMessage('lt-port', null, [port2]);
 }
 
@@ -696,8 +720,8 @@ settings.on('change', (changed) => {
   if (changed.includes('visibleInRecordings')) for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) { o.recordable = settings.get('visibleInRecordings'); o.destroy(); }
   if (changed.includes('visibleInRecordings')) protectWindow();
   if (['target', 'style', 'textSize', 'visibleInRecordings'].some((key) => changed.includes(key))) showAgain();
-  if (changed.includes('subtitleSize')) drawSubtitle({ text: say('set.subSize'), final: true });
-  else if (changed.includes('subtitleBackground')) drawSubtitle({ text: say('set.subBack'), final: true });
+  if (changed.includes('subtitleSize')) sample(say('set.subSize'));
+  else if (changed.includes('subtitleBackground')) sample(say('set.subBack'));
 });
 
 const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage: uiLanguage(), taken, threadsChosen: threads(), processors: os.cpus().length });

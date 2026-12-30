@@ -78,14 +78,16 @@ export function splitSpeaker(rows, known = new Set()) {
   const [a, b] = rows;
   const short = [...name].length <= (isCjk(name[0] ?? '') ? 10 : 24) && name.split(/\s+/).length <= 4;
   const looksLikeName = /^[\p{Lu}\p{Lo}\d?？]/u.test(name) && (!ENDS.test(name) || /^[?？]+$/.test(name) || /\b(Mr|Mrs|Ms|Dr|St)\.$/.test(name)) && !/[,;，、]/.test(name);
-  if (!short || !looksLikeName) return { speaker: '', rows };
+  if (!short || !looksLikeName || goesOn(name)) return { speaker: '', rows };
   const gap = b.y - (a.y + a.h);
   const next = rows[2] ? rows[2].y - (b.y + b.h) : 0;
   const apart = gap > 0.45 * b.h || (rows[2] && gap > next + 0.25 * b.h);
   const differs = Math.abs(a.h - b.h) > 0.18 * Math.max(a.h, b.h);
   const shifted = Math.abs(a.x - b.x) > 0.6 * Math.min(a.h, b.h);
   const muchShorter = a.w < 0.45 * Math.max(...rows.slice(1).map((r) => r.w));
-  const hue = colorDistance(a.color?.fg, b.color?.fg), resized = a.size > 0 && b.size > 0 && Math.max(a.size, b.size) > 1.18 * Math.min(a.size, b.size);
+  // "Please bring me some / red mushrooms / from the forest." There the second row has a colour of its own, not the first.
+  const like = (r) => colorDistance(a.color?.fg, r.color?.fg) < 25, amid = rows.length > 2 && !like(b) && like(rows[2]) && (/^\P{L}*\p{Ll}/u.test(b.text) || (isCjk(name[0]) ? [...name].length > 6 : name.split(/\s+/).length > 2));
+  const hue = amid ? 0 : colorDistance(a.color?.fg, b.color?.fg), resized = a.size > 0 && b.size > 0 && Math.max(a.size, b.size) > 1.18 * Math.min(a.size, b.size);
   // One sign alone may be chance, two together are not. A clearly different colour is enough.
   const signs = [muchShorter, apart, differs, shifted, resized, hue > 25].filter(Boolean).length;
   if (/[:：]$/.test(first) || hue > 55 || (signs > 1 && (muchShorter || resized || hue > 25))) {
@@ -118,11 +120,11 @@ export function withoutSigns(lines, { screen = false } = {}) {
     && !text.some((o) => Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.5 * Math.min(o.h, l.h) && Math.max(l.x - o.x - o.w, o.x - l.x - l.w) < 2 * H);
   const words = lines.filter((l) => count(l.text) && !SIGN.test(l.text.trim()) && !speck(l) && !apart(l));
   if (!words.length) return lines;
-  const end = Math.max(...words.map((l) => l.y + l.h));
+  const end = Math.max(...words.map((l) => l.y + l.h)), tall = Math.max(...words.map((l) => l.h));
   return lines.filter((l) => {
     if (words.includes(l)) return true;
-    // "…" may be the last row of a line; a lone arrow or dot never is.
-    return /^[.…!?！？。・]{2,}$/.test(l.text.trim()) && l.y < end + 2 * l.h;
+    // "…" may be the last row of a line, or one of several answers; a lone arrow or dot never is.
+    return /^[.…!?！？。・]{2,}$/.test(l.text.trim()) && l.y < end + 2 * (screen ? tall : l.h);
   });
 }
 
@@ -314,13 +316,22 @@ export function similarity(a, b) {
   const m = a.length, n = b.length;
   if (!m || !n) return 0;
   if (Math.abs(m - n) > 0.6 * Math.max(m, n)) return Math.min(m, n) / Math.max(m, n) / 2;
-  let prev = Array.from({ length: n + 1 }, (_, i) => i);
+  // One row of the table is enough. A page of twenty rows is compared with itself many times over.
+  const row = Uint32Array.from({ length: n + 1 }, (_, i) => i);
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    prev = cur;
+    const c = a.charCodeAt(i - 1);
+    let corner = i - 1, left = i;
+    row[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const up = row[j];
+      let v = b.charCodeAt(j - 1) === c ? corner : corner + 1;
+      if (up + 1 < v) v = up + 1;
+      if (left + 1 < v) v = left + 1;
+      corner = up;
+      row[j] = left = v;
+    }
   }
-  return 1 - prev[n] / Math.max(m, n);
+  return 1 - row[n] / Math.max(m, n);
 }
 
 /** Is b the line a, only further typed out? */

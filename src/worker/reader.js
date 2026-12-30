@@ -2,7 +2,8 @@
 // the rows of text usually stand, and who has spoken. Used by the program and by scripts/replay.mjs alike.
 import { aims, alone, answers, earlyRows, loneSign, remember, wasPointer } from '../shared/answers.js';
 import { ink, onlyInk, share, textColors } from '../shared/image.js';
-import { describe, similarity } from '../shared/layout.js';
+import { describe, grown, SENTENCE, similarity } from '../shared/layout.js';
+import { isButtonBar, isButtons, isYesOrNo } from '../shared/menu.js';
 import { repair } from './ocr.js';
 
 const WELL_READ = 0.97;
@@ -38,57 +39,125 @@ export class Places {
   }
 }
 
+/** Is b found in a, and not only the beginning of another word there, like "No" in "Nobody"? */
+function within(a, b) {
+  const i = a.indexOf(b), letter = /[\p{L}--[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]]/v;
+  return i >= 0 && !(letter.test(b.at(-1)) && letter.test(a[i + b.length] ?? '')) && !(letter.test(b[0]) && letter.test(a[i - 1] ?? ''));
+}
+
 /**
  * What stays in its place while one line of dialogue follows the other does not belong to it: the buttons "Save" and
- * "Skip" below the text, the name of the place, a sign that says "Auto".
+ * "Skip" below the text, the name of the place, or "Next" at the end of every line. Answers to choose from stand below
+ * many a question as well, but they go away in between, and they come back together, one below the other.
  */
 export class Fixtures {
-  constructor() { this.all = []; }
+  constructor() { this.all = []; this.bar = []; }
 
   static #other(a, b) { return !a.startsWith(b) && !b.startsWith(a) && similarity(a, b) < 0.6; }
+  static #level(a, b) { return Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5 * Math.min(a.h, b.h); }
 
-  /** Do they begin at the same place, or stand around the same middle, as the rows of a dialogue do? */
-  static #inPlace(a, b) {
-    return Math.abs(a.y - b.y) < 0.4 * Math.max(a.h, b.h) && (Math.abs(a.x - b.x) < 0.5 * b.h || Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < 0.5 * b.h);
+  /** Do they begin at the same place, or stand around the same middle, as the rows of a dialogue do? A pointer in front of one may be a part of it. */
+  static #column(a, b) {
+    const signs = [a, b].some((o) => /^[^\p{L}\p{N}]/u.test(o.text)) ? 1.6 : 0.5;
+    return Math.abs(a.x - b.x) < signs * b.h || Math.abs(a.x + a.w / 2 - b.x - b.w / 2) < 0.5 * b.h;
   }
 
   /** Where other texts come and go, the dialogue stands. What was seen there several times is no button, but a question above changing answers. */
   #passing(o) {
-    const others = this.all.filter((p) => p !== o && Fixtures.#inPlace(o, p) && !p.text.includes(o.text) && !o.text.includes(p.text) && similarity(p.text, o.text) < 0.6);
+    const others = this.all.filter((p) => p !== o && Math.abs(o.y - p.y) < 0.4 * Math.max(o.h, p.h) && Fixtures.#column(o, p) && !p.text.includes(o.text) && !o.text.includes(p.text) && similarity(p.text, o.text) < 0.6);
     const fleeting = others.filter((p) => p.beside.length < 3).length;
     return fleeting > 1 && fleeting > others.length - fleeting;
   }
 
-  /** @param {Set<string>} speakers  their names stay as well  @returns {object[]} the rows without what stands there all the time */
-  without(lines, speakers) {
+  /** The little buttons of most visual novels are known by their words, so they do not get into the first lines either. The name or a row of the text may stand beside them. */
+  #buttons(lines) {
+    const found = new Set();
     for (const l of lines) {
-      // Single signs do not count: an arrow that is read as "D" and moves from answer to answer makes no new text.
-      const rest = lines.filter((o) => o !== l && [...o.text].length > 1 && Math.abs(o.y - l.y) > 0.5 * l.h).map((o) => o.text).join(' ');
-      if (rest.length < 4) continue;
-      const known = this.all.find((o) => o.text === l.text && Math.abs(o.x - l.x) < 0.4 * l.h && Math.abs(o.y - l.y) < 0.4 * l.h);
-      // Rows that appear one after the other while a line is typed out are one and the same line.
-      if (!known) this.all.push({ text: l.text, x: l.x, y: l.y, w: l.w, h: l.h, beside: [rest] });
-      else if (known.beside.length < 3) {
-        const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest));
-        if (same < 0) known.beside.push(rest); else if (!known.beside[same].startsWith(rest)) known.beside[same] = rest;
-      }
-      if (known) { this.all.splice(this.all.indexOf(known), 1); this.all.push(known); }
+      if (found.has(l) || !isButtons(l.text)) continue;
+      let row = lines.filter((o) => o === l || Fixtures.#level(o, l)).sort((a, b) => a.x - b.x);
+      row = row.slice(row.findIndex((o) => isButtons(o.text)), row.findLastIndex((o) => isButtons(o.text)) + 1);
+      // "… until I come / back." The last word of the text stands further away.
+      const gaps = row.slice(1).map((o, i) => o.x - row[i].x - row[i].w), far = (g) => g > 4 * l.h && gaps.filter((v) => v > 0.4 * g).length < 2;
+      if (far(gaps[0])) row.shift(); else if (far(gaps.at(-1))) row.pop();
+      if (isButtonBar(row.map((o) => o.text).join(''))) for (const o of row) found.add(o);
     }
-    this.all = this.all.slice(-40);
+    for (const { text, x, y, w, h } of found) {
+      const old = this.bar.find((o) => Fixtures.#level(o, { y, h }) && Math.abs(o.x - x) < 0.5 * h && Math.abs(o.w - w) < h);
+      if (old) Object.assign(old, { text, x, y, w, h }); else this.bar.push({ text, x, y, w, h });
+    }
+    this.bar = this.bar.slice(-30);
+    return found;
+  }
+
+  /** What has gone, while another text stands there? Keeps the rows that were there last without it. */
+  #missing(lines, image) {
+    // Buttons beside each other are found singly at one time and in one piece at another.
+    const over = (o, l) => Fixtures.#level(o, l) && o.x < l.x + l.w && l.x < o.x + o.w, same = (o, l) => within(l.text, o.text) || within(o.text, l.text) || similarity(o.text, l.text) > 0.6;
+    for (const o of this.all) {
+      if (o.beside.length > 2 || lines.some((l) => over(o, l) && same(o, l))) continue;
+      const now = lines.filter((l) => [...l.text].length > 1 && Math.abs(o.y - l.y) > 0.5 * o.h).map((l) => l.text).join(' ');
+      if (!o.gone || o.back) {
+        // Small grey buttons are overlooked now and then. In that case the picture still has about as much of their colour in this place, and no other text is found there.
+        const taken = lines.some((l) => over(o, l) && Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x) > 0.6 * o.w), ink = !taken && image && o.fg ? share(image, o, o.fg) / o.ink : 0;
+        if (now.length < 4 || (ink >= 0.5 && ink <= 2) || !o.beside.every((t) => Fixtures.#other(t, now))) continue;
+      }
+      Object.assign(o, { gone: lines, back: '' });
+    }
+  }
+
+  /** Has it come back together with others, one below the other? null if that cannot be told, because the text above them has come at the same time. */
+  #together(o, l, lines, speakers) {
+    const words = (r) => /\p{L}{2}|\p{Lo}/u.test(r.text) && !speakers.has(r.text), like = (g, r) => Fixtures.#level(g, r) && Fixtures.#column(g, r) && (g.text === r.text || grown(g.text, r.text) || similarity(g.text, r.text) > 0.6);
+    const beside = lines.filter((r) => r !== l && words(r) && !Fixtures.#level(r, l) && Fixtures.#column(r, l)), others = beside.filter((r) => !o.gone.some((g) => like(g, r)));
+    // Those that have been away as well belong to it for certain, even if one of them was found a little later.
+    if (beside.some((r) => { const p = this.#known(r); return p?.gone && (others.includes(r) || !p.gone.some((g) => like(g, l))); })) return true;
+    if (!others.length) return false;
+    // New ones may also be the rest of the text, unless that was complete already.
+    const text = o.gone.filter((g) => words(g) && g.y < others[0].y - 0.5 * g.h);
+    return text.length && SENTENCE.test(text.at(-1).text) && text.every((g) => lines.some((r) => like(g, r) && !grown(g.text, r.text))) ? true : null;
+  }
+
+  #known(l) { return this.all.find((o) => o.text === l.text && Math.abs(o.x - l.x) < 0.4 * l.h && Math.abs(o.y - l.y) < 0.4 * l.h); }
+
+  /** @param {Set<string>} speakers  their names stay as well  @param {object} [image]  the picture  @returns {object[]} the rows without what stands there all the time */
+  without(lines, speakers, image) {
+    const buttons = this.#buttons(lines);
+    this.#missing(lines, image);
+    // Single signs do not count: an arrow that is read as "D" and moves from answer to answer makes no new text.
+    const seen = lines.filter((l) => !buttons.has(l)).map((l) => ({ l, known: this.#known(l), rest: lines.filter((o) => o !== l && [...o.text].length > 1 && Math.abs(o.y - l.y) > 0.5 * l.h).map((o) => o.text).join(' ') })).filter(({ rest }) => rest.length > 3);
+    for (const { known, rest } of seen) if (known?.back && Fixtures.#other(known.back, rest)) known.gone = null; // it has stayed since then
+    for (const { l, known, rest } of seen) {
+      const fg = l.color?.fg, look = image && fg ? { fg, ink: share(image, l, fg) } : {};
+      if (!known) { this.all.push({ text: l.text, x: l.x, y: l.y, w: l.w, h: l.h, beside: [rest], ...look }); continue; }
+      if (known.beside.length < 3) {
+        const together = known.gone ? this.#together(known, l, lines, speakers) : false;
+        if (known.gone) known.back ||= rest;
+        if (together) known.beside = [];
+        // Rows that appear one after the other while a line is typed out are one and the same line.
+        const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest));
+        if (same >= 0) { if (!known.beside[same].startsWith(rest)) known.beside[same] = rest; } else if (together !== null) known.beside.push(rest);
+      }
+      this.all.splice(this.all.indexOf(known), 1);
+      this.all.push(Object.assign(known, look));
+    }
+    this.all = this.all.slice(-120);
     // Buttons beside each other are found singly at one time and in one piece at another, so go by the place.
-    const settled = this.all.filter((o) => o.beside.length > 2 && !speakers.has(o.text) && !this.#passing(o));
-    const share = (l) => settled.reduce((n, o) => n + (Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.6 * Math.min(o.h, l.h) ? Math.max(0, Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x)) : 0), 0) / l.w;
-    const kept = lines.filter((l) => speakers.has(l.text) || share(l) < 0.6), middle = (l) => l.y + l.h / 2;
+    const settled = [...this.bar, ...this.all.filter((o) => o.beside.length > 2 && !speakers.has(o.text) && !isYesOrNo(o.text) && !this.#passing(o))];
+    const covered = (l) => settled.reduce((n, o) => n + (Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.6 * Math.min(o.h, l.h) ? Math.max(0, Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x)) : 0), 0) / l.w;
+    const kept = lines.filter((l) => speakers.has(l.text) || isYesOrNo(l.text) || covered(l) < 0.6), middle = (l) => l.y + l.h / 2;
     // A single sign close in front of a row is the pointer of a choice, not a button.
     const points = (l) => [...l.text].length === 1 && kept.some((o) => o.x > l.x && o.x - l.x - l.w < 1.2 * o.h && Math.abs(middle(o) - middle(l)) < 0.4 * o.h);
     return lines.filter((l) => kept.includes(l) || points(l));
   }
 }
 
+/** The same row, or the beginning of it while it is still being typed out? */
+const alike = (a, b) => a.startsWith(b) || b.startsWith(a) || similarity(a, b) > 0.8;
+
 export class BoxReader {
   /** @param {import('./ocr.js').Ocr} ocr  @param {string} recogniser  'auto' or the name of one */
   constructor(ocr, recogniser = 'auto') {
-    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, reach: 0, nameAt: null });
+    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, ends: [], nameAt: null });
   }
 
   /** @param {boolean} [o.afresh]  a second look: do not rely on the last picture */
@@ -97,10 +166,10 @@ export class BoxReader {
     const known = this.wanted !== 'auto' ? this.wanted : this.reads++ % 60 !== 59 && this.settled;
     if (afresh || (this.before && known !== this.before.recogniser)) this.before = null;
     const options = { recogniser: known || 'auto', maxSide, before: this.before, textHeight: this.before ? this.height : 0, places: this.places };
-    let { lines, recogniser, strange } = await this.ocr.read(image, options), own = this.fixtures.without(lines, this.speakers), found = describe(own, this.speakers);
+    let { lines, recogniser, strange } = await this.ocr.read(image, options), own = this.fixtures.without(lines, this.speakers, image), found = describe(own, this.speakers);
     if (!found.text && this.colours && this.#inked(image)) {
       // There are letters, but the picture behind them has led the finder astray. Look for the colour of the text alone.
-      const other = await this.ocr.read(image, { ...options, textHeight: 0, findIn: onlyInk(image, this.colours) }), rows = this.fixtures.without(other.lines, this.speakers), better = describe(rows, this.speakers);
+      const other = await this.ocr.read(image, { ...options, textHeight: 0, findIn: onlyInk(image, this.colours) }), rows = this.fixtures.without(other.lines, this.speakers, image), better = describe(rows, this.speakers);
       if (better.text && better.conf > 0.85) { lines = other.lines; own = rows; found = better; }
     }
     if (found.text && !found.speaker) {
@@ -119,12 +188,33 @@ export class BoxReader {
       this.height = lines.some((l) => l.color.spread > BUSY) ? 0 : Math.min(...lines.map((l) => l.h));
       if (found.speaker && found.conf > 0.9) this.speakers.add(found.speaker);
       this.places.learn(lines);
-      if (found.conf > 0.9) this.reach = Math.max(this.reach, found.box.x + found.box.w);
+      if (found.conf > 0.9 && !found.answers) this.#ended(own, image.width);
       if (found.speaker && found.nameBox && found.conf > 0.9) this.#nameSeen(found.nameBox);
     }
     this.before = { recogniser: known || this.settled, image, lines };
     // Once more over the whole text: a word may go on in the next row.
     return { ...found, text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
+  }
+
+  /** Keep the rows that have come furthest to the right, eight for every place where rows begin. What the frame cuts off is no text of the game. */
+  #ended(lines, width) {
+    for (const { text, x, w, h } of lines) {
+      if (x < 0.2 * h || x + w > width - 0.2 * h) continue;
+      const end = x + w, k = this.ends.findIndex((e) => alike(e.text, text));
+      if (k < 0) this.ends.push({ text, x, end }); else if (end > this.ends[k].end) this.ends[k] = { text, x, end };
+      const beside = this.ends.filter((e) => Math.abs(e.x - x) < 2 * h);
+      if (beside.length > 8) this.ends.splice(this.ends.indexOf(beside.reduce((a, b) => (b.end < a.end ? b : a))), 1);
+    }
+    this.ends = this.ends.slice(-40);
+  }
+
+  /**
+   * How far to the right has other text come here? What stands there now does not show whether there was room for more. What neither began at the
+   * same place nor had the same middle was something else, for example a page in a window that lay here before the game.
+   */
+  #reach(lines) {
+    const here = (e) => lines.some((l) => Math.abs(e.x - l.x) < 2 * l.h || Math.abs(e.x + e.end - 2 * l.x - l.w) < l.h);
+    return Math.max(0, ...this.ends.filter((e) => here(e) && !lines.some((l) => alike(l.text, e.text))).map((e) => e.end));
   }
 
   #nameSeen({ x, y, h }) {
@@ -149,6 +239,7 @@ export class BoxReader {
     for (const { row, x } of earlyRows(image, lines)) {
       // The second reading stays with the row for as long as its letters are the same.
       if (row.rest?.at !== x) row.rest = { at: x, line: await this.ocr.from(image, row, x, recogniser) };
+      row.rest.line.color = row.color; // the letters may be the same, but in another colour
       const sign = wasPointer(row.text, row.rest.line.text, aims(image, row.rest.line));
       row.rest.line.aimed = sign === 'aimed';
       if (sign) found.push(row);
@@ -164,11 +255,11 @@ export class BoxReader {
     // A row whose letters are the same was not read again; it may have been selected all the same.
     const { before } = this, lost = (l, c) => share(image, l, c) < 0.5 * share(before.image, l, c);
     for (const l of lines) if (before?.lines.includes(l) && (lost(l, l.color.fg) || lost(l, l.color.bg))) l.color = textColors(image, l);
-    const pointer = await this.#pointer(lines, image, recogniser), choice = pointer.row && answers(pointer.lines, { known: this.speakers, image, before: this.looks, reach: this.reach, pointer: pointer.row });
+    const reach = this.#reach(lines), pointer = await this.#pointer(lines, image, recogniser), choice = pointer.row && answers(pointer.lines, { known: this.speakers, image, before: this.looks, reach, pointer: pointer.row });
     if (choice || pointer.lone) lines = pointer.lines; // otherwise it may have been a letter after all
-    const found = choice || answers(lines, { known: this.speakers, image, before: this.looks, reach: this.reach, pointer: pointer.row === false ? false : undefined }), tall = Math.max(...lines.map((l) => l.h));
+    const found = choice || answers(lines, { known: this.speakers, image, before: this.looks, reach, pointer: pointer.row === false ? false : undefined }), tall = Math.max(...lines.map((l) => l.h));
     const looks = lines.filter((l) => l.h > 0.6 * tall).map(({ x, y, w, h, color }) => ({ x, y, w, h, color })); // no specks of light
-    this.looks = remember(lines, this.looks, image.width, found?.texts ?? null);
+    this.looks = remember(lines, this.looks, image.width, found);
     if (!found) return { looks };
     const list = found.list.map((b) => ({ ...b, text: repair(b.text) })), name = list.find((b) => b.name), texts = list.filter((b) => !b.name);
     const x = Math.min(...texts.map((b) => b.x)), y = Math.min(...texts.map((b) => b.y)), w = Math.max(...texts.map((b) => b.x + b.w)) - x, h = Math.max(...texts.map((b) => b.y + b.h)) - y;

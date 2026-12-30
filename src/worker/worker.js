@@ -31,8 +31,11 @@ process.parentPort.on('message', ({ data, ports }) => {
     ocr = new Ocr(ort, path.join(data.models, 'ocr'), { threads: data.threads });
     segmenter = new Segmenter();
     ears = Vad.create(ort, path.join(data.models, 'vad', 'silero_vad.onnx')).then((vad) => [vad, vad.twin()].map((v) => ({ vad: v, leveller: new Leveller() })));
-    // Load the readers before the first line appears.
-    Promise.all([ocr.detector(), ocr.recogniser('main')]).then(() => process.parentPort.postMessage({ type: 'ready' }), report);
+    // Load the readers before the first line appears. If the program has to find out which script it is, it needs all of them.
+    Promise.all([ocr.detector(), ocr.recogniser('main')]).then(async () => {
+      process.parentPort.postMessage({ type: 'ready' });
+      if (data.auto) for (const name of ['korean', 'cyrillic']) await ocr.recogniser(name);
+    }).catch(report);
   }
 });
 

@@ -60,4 +60,35 @@ test('two boxes that share a letter become one, neighbours stay apart', () => {
   assert.deepEqual(joined.map((b) => [b.x, b.y, b.w, b.h]), [[56, 66, 185, 35], [260, 66, 90, 35], [60, 110, 200, 34]]);
   const dots = joinOverlaps([{ x: 267, y: 46, w: 466, h: 23, score: 0.9 }, { x: 741, y: 52, w: 28, h: 11, score: 0.9 }, { x: 790, y: 50, w: 12, h: 11, score: 0.9 }]);
   assert.deepEqual(dots.map((b) => [b.x, b.w]), [[267, 502], [790, 12]]); // the sign for the next page is not wide
+  // A hand in front of two rows, or a name that is written downwards.
+  assert.equal(joinOverlaps([{ x: 54, y: 54, w: 40, h: 84, score: 0.9 }, { x: 110, y: 58, w: 200, h: 34, score: 0.9 }, { x: 110, y: 102, w: 180, h: 34, score: 0.9 }]).length, 3);
+});
+
+/** Letters made of blocks on a dark ground. "是" and "否" have a gap in the middle as well, but a smaller one than there is between two of them. */
+function stack(n, { width = 400, step = 44 } = {}) {
+  const height = 60 + n * step, data = new Uint8ClampedArray(width * height * 4), fill = (x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([v, v, v, 255], (y * width + x) * 4); };
+  fill(0, 0, width, height, 20);
+  for (let i = 0; i < 9; i++) fill(20 + i * 20, 12, 34 + i * 20, 38, 240);
+  for (let k = 0; k < n; k++) { fill(60, 60 + k * step, 88, 70 + k * step, 240); fill(60, 73 + k * step, 88, 88 + k * step, 240); }
+  return { image: { data, width, height }, boxes: [{ x: 14, y: 6, w: 190, h: 38, score: 0.9 }, { x: 54, y: 54, w: 40, h: n * step - 16 + 12, score: 0.9 }] };
+}
+const reader = (boxes, texts) => Object.assign(new Ocr(null, ''), { detect: async () => boxes, recognise: async (img, b) => (b.w > 100 ? { text: '要保存进度吗？', conf: 0.98 } : { text: b.h > 60 ? '是否' : texts[Math.round((b.y - 54) / 44)] ?? '', conf: 0.95 }) });
+
+test('"是" above "否" are two answers, although they are found in one box', async () => {
+  for (const texts of [['是', '否'], ['买', '卖', '走'], ['一', '二', '三', '四']]) {
+    const { image, boxes } = stack(texts.length), ocr = reader(boxes, texts), first = await ocr.read(image);
+    assert.deepEqual(first.lines.map((l) => l.text), ['要保存进度吗？', ...texts]);
+    for (const [k, l] of first.lines.slice(1).entries()) assert.ok(Math.abs(l.y + l.h / 2 - 74 - 44 * k) < 5, `${l.text} at ${l.y}`);
+    // What has not changed is not read again.
+    ocr.recognise = async () => { throw new Error('read again'); };
+    assert.deepEqual((await ocr.read(image, { before: { image, lines: first.lines } })).lines, first.lines);
+  }
+  // Beside a row of text, or if they are no single characters, they are left as they are.
+  const { image, boxes } = stack(2);
+  assert.deepEqual((await reader([boxes[0], boxes[1], { x: 110, y: 58, w: 200, h: 34, score: 0.9 }], ['是', '否']).read(image)).lines.filter((l) => l.x < 100 && l.y > 50).map((l) => l.text), ['是否']);
+  assert.deepEqual((await reader(boxes, ['Ye', 'No']).read(image)).lines.map((l) => l.text), ['要保存进度吗？', '是否']);
+  // A whole screen: there a text may also be written downwards.
+  const wide = stack(2, { width: 12000 });
+  assert.deepEqual((await reader(wide.boxes, ['出', '口']).read(wide.image)).lines.map((l) => l.text), ['要保存进度吗？', '是否']);
+  assert.deepEqual((await reader(wide.boxes, ['是', '否']).read(wide.image)).lines.map((l) => l.text), ['要保存进度吗？', '是', '否']);
 });

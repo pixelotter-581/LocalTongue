@@ -1,17 +1,24 @@
-**Voices are noticed more often, and the program is harder to confuse.**
+**Answers to choose from are translated one by one, and quick conversations get a subtitle for each person.**
 
-- **Shouts in the middle of music and battle noise are noticed more often.** The program now also listens to the middle of the stereo sound, where voices usually stand. Of 98 lines in the films [Sintel](https://durian.blender.org/) and [Tears of Steel](https://mango.blender.org/) it understands 70, before 66.
-- Sighs, laughter and stray syllables no longer get a subtitle.
-- **Changed settings show at once.** The line on display follows a new language, size or style immediately, and the subtitle settings show a sample.
-- <kbd>Alt</kbd>+<kbd>1</kbd> pressed twice no longer leaves a selection on the screen that cannot be closed. Cancelling a selection with <kbd>Esc</kbd> brings back the translation that was there before.
-- A key that is held down counts once. Before, it switched on and off many times a second.
-- Voices switched off in the middle of a sentence no longer show an error. Switched on and off quickly, they no longer leave the speech engine running in memory.
-- Before the first download, the keys show the window with the **Download** button. Before, <kbd>Alt</kbd>+<kbd>3</kbd> fetched the speech model without asking.
+- **Choices in a dialogue.** Until now, "Yes" and "No" or a list of answers were run together into one sentence, or the coloured answer was taken for the name of the speaker. Now each answer is translated on its own and stays in its row. The game's arrow, colour or bar still shows which one is selected, and the question above keeps its translation.
+- **Voices: people who answer each other quickly rarely share a subtitle any more.** Of 803 lines of an adventure game in English, German and French, 84 did, before it was 398; with loud film music behind the voices 269 instead of 588. Half of the subtitles are complete after 2 seconds instead of 2.5 to 2.8. About as many lines are understood as before (665 and 677). Up to three subtitles can stand there at once.
+- **Short lines are heard in the right language more often.** After a few lines the program knows which language is spoken. Before, a German "Danke." could come out as Japanese, or be left out because one of its words exists in your own language.
+- **Whole screens** (<kbd>Alt</kbd>+<kbd>2</kbd>): lists, menus and item descriptions are told apart instead of being joined into one long sentence.
+- **Other windows are left alone.** When you switch to the browser, the text there is no longer translated.
+- **Repaired: after a choice, the first line of every text could go missing.** This happened in 0.2.1 when the selection had been moved up and down.
+- **The likeliest wording instead of drawing lots.** The program used to pick at random among several likely translations. Now it takes the likeliest one, which was also a little better on 2,100 lines from games.
+- **Women and men in Japanese, Korean and Chinese games.** These languages often leave out "I". Once you have told the program whether the main character is a woman or a man, her or his own words now come out right in Russian, Polish and similar languages all the same: 248 of 249 verbs in nine test scenes. Before, about every fourth had the wrong ending.
+- Translations hardly ever vanish for a moment in front of moving scenes any more, and text that is still there after a pause is translated again.
+- The button bar of a visual novel (Back, Skip, Auto, Save …) is left out from the first line on, if it lies inside the frame.
+- Bold type: the translation could appear with the colours of letters and ground swapped. Now they are told apart, also with a frame or a tight bar around the row.
+- Very short names above the text, such as ミラ, are overlooked less often.
+- Arabic runs from right to left in answers, menus and subtitles, too.
+- The window shows where the models are kept, and the settings can delete them.
 
-**To start:** unpack `LocalTongue-0.2.1-win-x64.zip`, open `LocalTongue.exe`, press **Download** once (1.35 GB), then <kbd>Alt</kbd>+<kbd>1</kbd> in the game and draw a frame around the dialogue. Windows may show a blue warning, because the program is not signed: *More info → Run anyway*.
+**To start:** unpack `LocalTongue-0.3.0-win-x64.zip`, open `LocalTongue.exe`, press **Download** once (1.35 GB), then <kbd>Alt</kbd>+<kbd>1</kbd> in the game and draw a frame around the dialogue. Windows may show a blue warning, because the program is not signed: *More info → Run anyway*.
 
 **To update:** delete the old folder and unpack the new one. Settings, names and models are kept elsewhere and stay.
 
-这一版主要改进语音和操作。音乐声和打斗声里的喊话更容易注意到：拿两部短片试过，98 句台词听懂 70 句，之前是 66 句；叹气和笑声不再配字幕。改了语言、字号或样式，当前这一句会立刻更新，调整字幕设置时会显示一句示例。连按两次 Alt+1 不会再留下关不掉的选框，按 Esc 取消后，原来的译文会回来；按住快捷键不放只算一次。话说到一半时关掉语音不再报错，快速开关语音也不会让语音引擎一直占着内存。第一次下载模型之前按快捷键，会先打开主窗口，由你决定是否下载。更新时删掉旧文件夹、解压新的即可，设置、人名和模型都会保留。[中文说明](https://github.com/pixelotter-581/LocalTongue/blob/main/README.zh-CN.md)
+这一版主要改进对话选项和语音。以前“是”“否”或者一组回答会被连成一句话，带颜色的选项还会被当成说话人的名字；现在每个选项单独翻译，留在自己那一行，游戏的箭头、颜色或色条照样显示选中了哪一个，上面的问题也保留译文。两个人很快地一问一答时，很少再挤在同一条字幕里：用一款冒险游戏的 803 句英、德、法语配音测试，和别的句子共用字幕的从 398 句减少到 84 句（配上较响的电影音乐时从 588 句减少到 269 句），一半的字幕 2 秒内就显示完整，以前要 2.5 到 2.8 秒；听懂的句数和以前差不多（665 句，以前 677 句）。日语、韩语和中文常常省略“我”，译成俄语、波兰语等区分男女的语言时，主角自己说的话以前大约每四个动词就有一个弄错性别，现在九个测试场景的 249 个动词里只错了一个（先在“这个游戏里的人名”那一页选好主角是男是女）。听过几句之后，程序会知道说的是哪种语言，很短的句子不容易再听成别的语言。整屏翻译（Alt+2）能分清列表、菜单和物品说明，不会再连成一长句。现在总是取可能性最大的译法，不再在几种译法里随机挑选，在 2100 句游戏文字上测试也略好一些。切换到浏览器等别的窗口时，不再翻译那里的文字。另外修复了 0.2.1 的一个问题：在选项之间来回移动之后，后面每段对白的第一行可能会漏掉。视觉小说文本框里那排小按钮（回退、快进、自动、保存等）从第一句起就不会再混进译文。粗体字的译文有时会把文字和底色弄反，现在不会了。主窗口会显示模型放在哪里，设置里可以删除模型。更新时删掉旧文件夹、解压新的即可，设置、人名和模型都会保留。[中文说明](https://github.com/pixelotter-581/LocalTongue/blob/main/README.zh-CN.md)
 
 The zip was built by GitHub from the source of this version; `gh attestation verify` confirms it.

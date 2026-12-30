@@ -62,6 +62,13 @@ test('small print below the text is left out', () => {
 });
 
 test('does not mistake ordinary text for a speaker', () => {
+  // A coloured row in the middle of a sentence: the row above it is no name, whatever the colours say.
+  const gold = { fg: [255, 214, 60] }, white = { fg: [240, 240, 240] }, amid = (...texts) => readDialogue(texts.map((t, i) => ({ ...row(t, 20, i * 46, t.length * 14), color: i === 1 ? gold : white })));
+  for (const [a, b, c] of [['You will need the', 'silver key', 'to open this door.'], ['Please bring me some', 'red mushrooms', 'from the forest.'], ['Only the brave', 'Captain Harkon', 'can help you now.'], ['You have to go to the', 'Northern Gate', 'and wait there.']]) {
+    const box = amid(a, b, c);
+    assert.deepEqual([box.speaker, box.text], ['', `${a} ${b} ${c}`]);
+  }
+  assert.equal(amid('Mara', 'Give me the key!', 'Now, please.').speaker, 'Mara'); // here a name may have the colour of the last row
   assert.equal(splitSpeaker([row('Fine.', 20, 0, 80), row('I will put it on your tab, as always.', 20, 36, 500)]).speaker, '');
   assert.equal(readDialogue([row('We did. She says', 20, 0, 260), row('you weren’t there.', 20, 36, 280)]).text, 'We did. She says you weren’t there.');
   assert.equal(readDialogue([row('Time left: 30', 20, 0, 260)]).speaker, '');

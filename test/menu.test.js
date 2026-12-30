@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { menuTable, menuWord, speakerTable, speakerWord } from '../src/shared/menu.js';
+import { isButtonBar, isButtons, isYesOrNo, menuTable, menuWord, speakerTable, speakerWord } from '../src/shared/menu.js';
 import { alreadyIn, guessSource, LANGUAGES } from '../src/shared/languages.js';
 
 test('every meaning has a word in every language', () => {
@@ -29,6 +29,21 @@ test('what is not in the table, or could mean something else, is left to the mod
   assert.equal(menuWord('Son', 'zh', 'fr'), '声音');
   assert.equal(menuWord('Pular', 'en', 'pt'), '', 'jump or skip');
   assert.equal(menuWord('NEW GAME', 'zh', 'ja'), '新游戏', 'English words in a Japanese game');
+});
+
+test('the row of buttons below the text of a visual novel', () => {
+  // The words of Ren'Py in the languages it comes with; one of another engine, and one with letters that were misread.
+  for (const bar of ['Back History Skip Auto Save Q.Save Q.Load Prefs', '回退 历史 快进 自动 保存 快存 快读 设置', '返回 歷史 略過 自動 儲存 Q.儲存 Q.讀取 設定', 'ロールバック ヒストリー スキップ オート セーブ Q.セーブ Q.ロード 設定', '되감기 대사록 넘기기 자동진행 저장하기 Q.저장하기 Q.불러오기 설정',
+    'Zurück Dialogverlauf Vorspulen Auto Speichern S.Speichern S.Laden Optionen', 'Retour Historique Avance rapide Auto Sauvegarde Sauvegarde R. Chargement R. Préf.', 'Atrás Historial Saltar Auto Guardar Guardar R. Cargar R. Ajustes', 'Indietro Cronologia Salta Auto Salva Salva R. Carica R. Opzioni',
+    'Powrót Historia Pomiń Auto Zapis S.Zapis S.Wczytaj Opcje', 'Назад История Пропуск Авто Сохранить Б.Сохр Б.Загр Опции', 'Back Skip Auto Menu', 'SAVE LOAD Q.SAVE Q.LOAD AUTO SKIP LOG CONFIG', 'kip Auto Save Q.SaveQ.Load PrefsBack History']) assert.ok(isButtonBar(bar), bar);
+  for (const text of ['Back to the auto save menu', 'Go back to the menu, save, and load it again.', 'Skip the menu, load the car, and come back!', '自动保存已经打开，请返回菜单。', 'セーブしますか？ロードしますか？', 'Auto Save', 'Yes No', '']) assert.ok(!isButtonBar(text), text);
+});
+
+test('single buttons, and the two answers that never are any', () => {
+  for (const text of ['Skip', 'Auto Skip', 'Q.Save Q.Load', '快进', 'スキップ']) assert.ok(isButtons(text), text);
+  for (const text of ['Next', 'Go to the harbour', 'Nobody', 'Save the village!', '']) assert.ok(!isButtons(text), text);
+  for (const text of ['Yes', 'No.', 'NO', 'はい', 'いいえ', '是', '否', '예', 'Да', 'Nein!', 'Sí']) assert.ok(isYesOrNo(text), text);
+  for (const text of ['Nobody', 'No way', 'Next', 'Si vous voulez', '']) assert.ok(!isYesOrNo(text), text);
 });
 
 test('a speaker who is only called "me"', () => {

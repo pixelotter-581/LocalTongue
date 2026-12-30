@@ -1,7 +1,8 @@
 // Text recognition with PaddleOCR's small models (Apache-2.0), run by ONNX Runtime on the processor.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { cropToTensor, sameLetters, stillThere, textColors, typeSize, widen } from '../shared/image.js';
+import { cropToTensor, sameLetters, stacked, stillThere, textColors, typeSize, widen } from '../shared/image.js';
+import { isYesOrNo } from '../shared/menu.js';
 
 const DET_MEAN = [0.485, 0.456, 0.406], DET_STD = [0.229, 0.224, 0.225];
 const REC_MEAN = [0.5, 0.5, 0.5], REC_STD = [0.5, 0.5, 0.5];
@@ -91,11 +92,11 @@ const clean = (s) => repair(s.replace(/\s+/g, ' ').trim());
 const letters = (s) => s.replace(/[^\p{L}\p{N}ー]/gu, '');
 const sameRow = (a, b) => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.6 * Math.min(a.h, b.h);
 
-/** Two boxes in one row that run into each other share a letter: make them one. Flat ones right behind a letter are dots ("……"). */
+/** Two boxes in one row that run into each other share a letter: make them one. Flat ones right behind a letter are dots ("……"), but not a row of text beside something tall. */
 export function joinOverlaps(boxes) {
   const out = [];
   for (const b of [...boxes].sort((p, q) => p.x - q.x)) {
-    const dots = (o) => b.w > 1.6 * b.h && b.h < 0.6 * o.h && b.x - o.x - o.w < 0.7 * o.h;
+    const dots = (o) => b.w > 1.6 * b.h && b.h < 0.6 * o.h && o.h < 1.6 * o.w && b.x - o.x - o.w < 0.7 * o.h;
     const a = out.find((o) => sameRow(o, b) && ((o.x + o.w > b.x && Math.max(o.h, b.h) < 1.6 * Math.min(o.h, b.h)) || dots(o)));
     if (!a) { out.push({ ...b }); continue; }
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
@@ -225,7 +226,7 @@ export class Ocr {
     for (const b of boxes) {
       const near = 0.2 * b.h;
       const old = before?.lines.filter(({ found: l }) => Math.abs(l.x - b.x) < near && Math.abs(l.y - b.y) < near && Math.abs(l.w - b.w) < near && Math.abs(l.h - b.h) < near) ?? [];
-      const rows = old.length && old.every((l) => sameLetters(before.image, img, l, l.color)) ? old : await this.#row(img, b, boxes, { recogniser, minConf, places });
+      const rows = old.length && old.every((l) => sameLetters(before.image, img, l, l.color)) ? old : await this.#stack(img, b, boxes, { recogniser, minConf }) ?? await this.#row(img, b, boxes, { recogniser, minConf, places });
       if (b.w > 1.2 * b.h && !rows.some((l) => l.conf > 0.88 && letters(l.text))) strange = true;
       lines.push(...rows);
     }
@@ -235,9 +236,16 @@ export class Ocr {
     return { lines: lines.sort((a, b) => a.y - b.y || a.x - b.x), recogniser, strange };
   }
 
+  /** Characters one below the other, with no other text beside them, are read one by one. On a whole screen they are more often a text that is written downwards, unless they say "是" and "否". */
+  async #stack(img, found, boxes, options) {
+    const parts = boxes.some((b) => b !== found && b.w > 1.5 * b.h && Math.min(b.y + b.h, found.y + found.h) - Math.max(b.y, found.y) > 0.5 * b.h) ? null : stacked(img, found), rows = [];
+    for (const b of parts ?? []) rows.push(...await this.#row(img, b, parts, options));
+    return parts && rows.length === parts.length && rows.every((l) => l.conf > 0.8 && CJK.test(l.text) && [...letters(l.text)].length === 1 && (!isScreen(img) || isYesOrNo(l.text))) ? rows.map((l) => ({ ...l, found })) : null;
+  }
+
   /** Read what stands in one of the boxes found: as a rule one row of text. */
   async #row(img, found, boxes, { recogniser, minConf, places }) {
-    const screen = isScreen(img), line = (b, text, conf, color = textColors(img, b)) => ({ text, conf, x: b.x, y: b.y, w: b.w, h: b.h, color, size: typeSize(img, b, color, text), found });
+    const screen = isScreen(img), line = (b, text, conf, color = textColors(img, { ...b, text })) => ({ text, conf, x: b.x, y: b.y, w: b.w, h: b.h, color, size: typeSize(img, b, color, text), found });
     let { text, conf } = await this.recognise(img, found, recogniser, screen ? false : this.wide);
     if (conf >= minConf && letters(text).length > 3) {
       const wide = !CJK.test(text);
@@ -256,7 +264,7 @@ export class Ocr {
     text = clean(text);
     if (!text || conf < minConf) return [];
     // Thin letters at either end are easily overlooked, such as 一 or へ in front of a busy picture.
-    const color = textColors(img, found);
+    const color = textColors(img, { ...found, text });
     let box = found;
     for (const side of screen || color.contrast < 40 ? [] : [-1, 1]) {
       const wider = widen(img, box, color, side, room(box, boxes, side));

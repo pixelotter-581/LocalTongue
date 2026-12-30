@@ -304,6 +304,22 @@ test('where a game leaves out "I", the line itself says who speaks', async () =>
   }
 });
 
+test('what is heard may have been said by anybody, so it is not given to the main character', async () => {
+  const engine = fakeEngine({ 'the narrator (a woman): 早く起きた。': 'Я: Проснулась ни свет ни заря.', '俺はもう疲れた。': 'Я уже устал.', 'シルヴィ (to the narrator): おはよう。': 'Сильви: Доброе утро.', 'the narrator (a woman): 俺はもう疲れた。': 'Я: Я уже устала.', 'Good morning, everybody!': 'Доброе утро всем!' });
+  const t = new Translator(engine, { target: 'ru' }), last = () => engine.asked.at(-1).map((m) => m.content.split('\n').at(-1));
+  t.names.set('', { gender: 'f', fixed: true }).set('シルヴィ', { gender: 'f', fixed: true });
+  t.source = 'ja';
+  await t.line({ text: '早く起きた。' });
+  assert.equal((await t.line({ text: '俺はもう疲れた。', heard: true })).text, 'Я уже устал.');
+  assert.deepEqual(last(), ['the narrator (a woman): 早く起きた。', 'Я: Проснулась ни свет ни заря.', '俺はもう疲れた。']);
+  assert.equal((await t.line({ text: 'おはよう。', speaker: 'シルヴィ' })).text, 'Доброе утро.');
+  assert.deepEqual(last().slice(2, 5), ['俺はもう疲れた。', 'Я уже устал.', 'シルヴィ (to the narrator): おはよう。'], 'nor later on');
+  // The same words in the text of the game are hers.
+  assert.equal((await t.line({ text: '俺はもう疲れた。' })).text, 'Я уже устала.');
+  // Something in English, for example in the menu of the game.
+  assert.equal((await t.line({ text: 'Good morning, everybody!' })).text, 'Доброе утро всем!');
+});
+
 test('an answer to choose from knows the conversation, but does not become part of it', async () => {
   const engine = fakeEngine({ 'Mara: What do you want?': '米拉: 你想要什么？', 'I am looking for a boat.': '我在找一艘船。', 'Tom: This way.': '汤姆: 这边走。' });
   const t = new Translator(engine, { target: 'zh' });

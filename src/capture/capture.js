@@ -58,7 +58,7 @@ function apply(next) {
     if (!stream && (wantVideo || wantAudio)) await start(wantVideo, wantAudio);
     if (stream && !wantAudio) stopAudio();
     if (stream && !wantVideo) stopVideo();
-    if (wantVideo) { watch(next.watch); timer ??= setInterval(tick, TICK); } else { clearInterval(timer); timer = null; }
+    if (wantVideo) { watch(next.watch); timer ??= setInterval(tick, TICK); } else { clearInterval(timer); timer = null; place = ''; } // what still stands there afterwards is to be translated again
   });
   return applying;
 }

@@ -174,8 +174,26 @@ export function menuWord(text, target, source = '') {
   return (capitals ? out.toLocaleUpperCase(target) : out) + (tail && !out.endsWith('.') ? tail.trimEnd() : '');
 }
 
+const BAR = ['Back', 'Log', 'Skip', 'Auto', 'Save', 'Load', 'Quick Save', 'Quick Load', 'Q.Save', 'Q.Load', 'Settings', 'Options', 'Menu'];
+let buttons = null; // the same in all languages, the longest first
+/** How many of these buttons are in the text, and which share of it is something else? */
+function buttonsIn(text) {
+  buttons ??= [...new Set(ROWS.filter((row) => BAR.includes(row[0][0])).flat(2).map(keyOf))].sort((a, b) => b.length - a.length);
+  const all = keyOf(text).replace(/\P{L}/gu, '');
+  let rest = all, n = 0;
+  for (const word of buttons) if (rest.includes(word)) { rest = rest.replace(word, ' '); n++; }
+  return { n, other: rest.replaceAll(' ', '').length / (all.length || 1) };
+}
+/** Is this the row of little buttons below the text of a visual novel, "Back History Skip Auto Save …"? At least four of them, and not much besides. */
+export function isButtonBar(text) { const { n, other } = buttonsIn(text); return n > 3 && other < (n > 4 ? 0.35 : 0.15); }
+/** Is this one of them, or two that were found in one piece? */
+export function isButtons(text) { const { n, other } = buttonsIn(text); return n > 0 && other < 0.2; }
+
+const plain = (text) => keyOf(text.trim().replace(/[\s.…:：!！?？]+$/u, ''));
 /** Is this such a word, in whatever language? */
-export const isMenuWord = (text) => FOUND.has(keyOf(text.trim().replace(/[\s.…:：!！?？]+$/u, '')));
+export const isMenuWord = (text) => FOUND.has(plain(text));
+/** "Yes" and "No" are answers, wherever they stand, and never buttons. */
+export const isYesOrNo = (text) => ['Yes', 'No'].includes(ROWS[FOUND.get(plain(text))?.row]?.[0][0]);
 
 /** The same for a speaker who is only called "me", "you" or "everyone". "Io" and "Ty" are names, unless the game is Italian or Polish. */
 export function speakerWord(name, target, source = '') {

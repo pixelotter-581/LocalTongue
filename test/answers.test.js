@@ -127,7 +127,7 @@ function board(texts) {
   const fill = (x0, y0, x1, y1, c) => { for (let y = Math.round(y0); y < y1; y++) for (let x = Math.round(x0); x < x1; x++) image.data.set([...c, 255], (y * image.width + x) * 4); };
   fill(0, 0, image.width, image.height, DARK);
   const list = rows(...texts).map((r) => ({ ...r, x: 108 }));
-  for (const r of list) for (let k = 0; k * 13 < r.w - 12; k++) if (r.text[k] !== ' ') fill(110 + k * 13, r.y + 6, 118 + k * 13, r.y + 26, WHITE);
+  for (const r of list) for (let k = 0; k * 13 < r.w - 12; k++) if (r.text[k] !== ' ') fill(110 + k * 13, r.y + 6, 115 + k * 13, r.y + 26, r.color.fg);
   const signs = {
     triangle: (x, y, c) => { for (let k = 0; k < 16; k++) fill(x + k, y - 9 + k * 0.56, x + k + 1, y + 9 - k * 0.56, c); },
     disc: (x, y, c) => { for (let k = 0; k < 16; k++) { const r = Math.sqrt(64 - (k - 7.5) ** 2); fill(x + k, y - r, x + k + 1, y + r, c); } },
@@ -136,7 +136,7 @@ function board(texts) {
   };
   /** The text finder takes a sign close to the text for a part of the row, so the box begins there. */
   const sign = (kind, i, { x = 88, c = WHITE, part = true } = {}) => { signs[kind](x, list[i].y + 16, c); if (part) list[i] = { ...list[i], x: x - 2, w: list[i].x + list[i].w - x + 2 }; };
-  return { image, list, sign };
+  return { image, list, sign, fill };
 }
 
 test('an arrow that was read as a letter stands in front of one row only', () => {
@@ -190,7 +190,7 @@ test('a sign in front of the first of several sentences may be a bullet or an or
   assert.deepEqual(chosen(['Fight', 'Item', 'Run'], 'disc', 0), ['Fight', 'Item', 'Run']);
   // It was a choice a moment ago, and the heart has only come back to the first answer.
   const { image, list, sign } = board(sentences); sign('disc', 1, { part: false });
-  const kept = remember(list, null, 600, answers(list, { image }).texts);
+  const kept = remember(list, null, 600, answers(list, { image }));
   assert.deepEqual(chosen(sentences, 'disc', 0, kept), sentences);
   // "▶ Mara" above her words, and bullets in front of several rows.
   assert.equal(chosen(['Mara', 'I have waited for you.', 'Where have you been?'], 'triangle', 0), null);
@@ -208,4 +208,88 @@ test('another answer is selected', () => {
   const a = answers(rows('Buy', ['Sell', { fg: YELLOW }], 'Leave')).list, b = answers(rows('Buy', 'Sell', ['Leave', { fg: YELLOW }])).list;
   assert.equal(otherLook(a, a), false);
   assert.equal(otherLook(a, b), true);
+});
+
+test('the longest answer does not swallow the one below it, wherever the selection stands', () => {
+  const question = 'Has anybody been here?', list = ['(Lie) I have never seen that man before in my life', '(Truth) He came here two nights ago', 'Who wants to know that?'];
+  const picture = { data: new Uint8ClampedArray(900 * 220 * 4), width: 900, height: 220 };
+  for (const [n] of list.entries()) for (const reach of [0, 420]) {
+    const lines = rows(question, ...list.map((t, i) => (i === n ? [t, { fg: YELLOW }] : t)));
+    assert.deepEqual(shown(answers(lines, { image: picture, reach })), [question, ...list], `answer ${n + 1}, the dialogue has reached ${reach}`);
+  }
+  // Where the dialogue has come as far, there was no room left for the next word, so this answer has two rows.
+  const long = ['What do you want here?', 'I have come a long way to ask you about the old', 'Tower in the north.', 'Nothing. Farewell.'], lines = rows(long[0], [long[1], { fg: YELLOW }], [long[2], { fg: YELLOW }], long[3]);
+  assert.deepEqual(shown(answers(lines, { image: picture, reach: lines[1].x + lines[1].w + 6 })), [long[0], `${long[1]} ${long[2]}`, long[3]]);
+  // What goes on with a small letter goes on in any case.
+  const small = [long[0], long[1].replace(' old', ''), 'old tower in the north.', long[3]], other = rows(small[0], [small[1], { fg: YELLOW }], [small[2], { fg: YELLOW }], small[3]);
+  assert.deepEqual(shown(answers(other, { image: picture })), [small[0], `${small[1]} ${small[2]}`, small[3]]);
+});
+
+test('an arrow shows where an answer begins, even if the one above it reaches the edge', () => {
+  const list = ['この村のことをもっと教えてくれ', '何か食べ物を売ってくれないか', '宿屋はどこにありますか'];
+  for (const [kind, seen] of [['triangle', true], ['disc', false]]) {
+    const { image, list: lines, sign } = board(list); sign(kind, 1, { part: false });
+    const found = answers(lines, { image }); assert.equal(Boolean(found), seen, kind);
+    if (seen) assert.equal(shown(found)[0], list[0]);
+  }
+  // The edge of a table that shines through the dark box is much fainter than the letters.
+  const { image: room, list: said, sign: edge } = board(['ずっと待っていたのに、どうして', '来てくれなかったの']); edge('triangle', 1, { part: false, c: [80, 25, 30] });
+  assert.equal(answers(said, { image: room }), null);
+  // A row that goes on with a small letter begins no answer, whatever stands in front of it: a piece of another window, for example.
+  const { image, list: lines, sign } = board(['It was only when I heard them leave', 'that I looked up from my book.']); sign('triangle', 1, { part: false });
+  assert.equal(answers(lines, { image }), null);
+});
+
+test('entries that all begin with a small letter are no sentence that goes on', () => {
+  const list = ['wandering shock ring', 'wandering affluent ring', 'goblin warrens']; for (const n of [0, 1, 2]) assert.deepEqual(shown(answers(rows(...list.map((t, i) => (i === n ? [t, { fg: YELLOW }] : t))))), list, `${n}`);
+  assert.equal(answers(rows('You have to bring me the', ['golden crown of Arkon', { fg: YELLOW }], 'before the sun goes down')), null);
+});
+
+test('Japanese and Chinese answers of nearly the same length stay apart', () => {
+  const chosen = (list, n) => { const { image, list: lines, fill } = board(list.map((t, i) => (i === n ? [t, { fg: YELLOW }] : t))); return { image, lines, fill }; };
+  // Two characters shorter than the longest one: a sentence would have gone on there.
+  for (const list of [['何の用だ？', 'この村のことを教えてください', '何か買いたいのですが', '宿屋はどこにありますか'], ['你想做什么？', '我想打听一下这个村子的所有事情', '我想买点东西带在路上用', '请问附近有没有便宜的旅店']])
+    for (const way of [[1, 2, 3, 1], [3, 2, 3]]) { // at first two of them may look like one answer in two rows, but not any more once one of the two has been selected
+      let before = null;
+      for (const [k, n] of way.entries()) { const { image, lines } = chosen(list, n), found = answers(lines, { image, before }); if (k) assert.deepEqual(shown(found), list, `${list[0]} ${way}, ${n}`); before = remember(lines, before, image.width, found); }
+    }
+  // An answer in two rows that are coloured one after the other remains one answer.
+  const two = ['何の用だ？', '昔この村に住んでいたという老人のことを', 'くわしく教えてください', 'さようなら'], step = (colours, before) => { const { image, list: lines } = board(two.map((t, i) => (colours.includes(i) ? [t, { fg: YELLOW }] : t))), found = answers(lines, { image, before }); return [found, remember(lines, before, image.width, found)]; };
+  const [, first] = step([1], null), [found, second] = step([1, 2], first), [last] = step([3], second);
+  for (const f of [found, last]) assert.deepEqual(shown(f), [two[0], two[1] + two[2], two[3]]);
+  // Equally long, but one of them has another colour from the first letter to the last, and the question above it has ended.
+  const same = ['どうする？', '宿屋はどこにありますか', '何か食べ物を売ってくれ']; const { image, lines } = chosen(same, 1); assert.deepEqual(shown(answers(lines, { image })), same);
+  // In the middle of a sentence only some words of a row are coloured.
+  const told = chosen(['彼が探しているというのは遠い昔', '伝説の黄金の冠と宝石だったらしい', 'と村のみんなは今でも話している'], 1), r = told.lines[1];
+  told.fill(108, r.y, 108 + 5 * 13, r.y + 32, DARK); for (let k = 0; k < 5; k++) told.fill(110 + k * 13, r.y + 6, 115 + k * 13, r.y + 26, WHITE);
+  assert.equal(answers(told.lines, { image: told.image }), null);
+});
+
+test('a coloured row in the middle of a sentence is no answer, even if there was room left beside it', () => {
+  /** The rows in a wide box, every letter a block in the colour of its row. */
+  const seen = (list) => { const all = rows(...list), { image, fill } = board(all.map((r) => r.text)); fill(0, 0, image.width, image.height, DARK); for (const r of all) for (let x = r.x; x < r.x + r.w - 4; x += 13) fill(x, r.y + 6, x + 7, r.y + 26, r.color.fg); return answers(all, { image, reach: 560 }); };
+  for (const list of [
+    ['Take this road to the', ['northern gate', { fg: YELLOW }], 'and wait there for me.'], ['Only the brave', ['Captain Harkon', { fg: YELLOW }], 'can help you now.'],
+    ['Please bring me some', ['red mushrooms', { fg: YELLOW }], 'from the forest behind the mill.'], ['Press and hold', ['the left button', { fg: YELLOW }], 'to draw your bow.'],
+    ['Bring mir bitte den', ['silbernen Schlüssel', { fg: YELLOW }], 'aus der alten Mühle.'], ['Отнеси это письмо', ['старому рыбаку', { fg: YELLOW }], 'у северных ворот.'],
+  ]) assert.equal(seen(list), null, list[0]);
+  // Answers have a colour of their own as well, but none of them needs the next one.
+  assert.deepEqual(shown(seen(['Take the road', ['Open the northern gate', { fg: YELLOW }], 'Wait here']))?.length, 3);
+  assert.deepEqual(shown(seen(['What now?', 'Take the road.', ['Open the northern gate.', { fg: YELLOW }], 'Wait here.']))?.length, 4);
+});
+
+test('a light in the scene that is read as a letter is no answer', () => {
+  const WHITE = { fg: [240, 240, 240], bg: [20, 20, 30], spread: 40 }, YELLOW = { fg: [255, 226, 139], bg: [20, 20, 30], spread: 40 };
+  const said = [{ text: 'Captain', conf: 1, x: 28, y: 23, w: 108, h: 37, color: YELLOW }, { text: "Then carry her. It's not that deep:", conf: 0.98, x: 29, y: 67, w: 406, h: 35, color: WHITE }];
+  const light = { text: '6', conf: 0.91, x: 893, y: 86, w: 7, h: 6, color: YELLOW };
+  assert.equal(answers([...said, light]), null);
+  assert.equal(answers([said[1], light]), null);
+  // A pattern in the picture that is taken for a huge letter does not make short answers look like lights.
+  const huge = { text: 'A', conf: 0.77, x: 213, y: 0, w: 620, h: 208, color: { fg: [10, 11, 12], bg: [63, 71, 69], spread: 22 } };
+  const short = [{ text: 'Do you agree?', conf: 1, x: 28, y: 23, w: 190, h: 35, color: WHITE }, { text: 'Yes', conf: 1, x: 60, y: 67, w: 42, h: 35, color: YELLOW }, { text: 'No', conf: 1, x: 60, y: 111, w: 34, h: 35, color: WHITE }];
+  assert.deepEqual(answers([...short, huge])?.list.map((b) => b.text), ['Do you agree?', 'Yes', 'No']);
+  // "……" is a usual answer, though its letters are low. It needs no translation and is left standing in the picture.
+  const dots = [{ text: 'Did you do it?', conf: 1, x: 28, y: 23, w: 190, h: 35, color: WHITE }, { text: 'Yes.', conf: 1, x: 60, y: 67, w: 60, h: 35, color: YELLOW }, { text: '……', conf: 0.95, x: 60, y: 125, w: 62, h: 8, color: WHITE }];
+  assert.deepEqual(answers(dots)?.list.map((b) => b.text), ['Did you do it?', 'Yes.']);
+  assert.deepEqual(answers([{ ...dots[1], text: '▶ Yes.', x: 30, w: 90 }, dots[2]])?.list.map((b) => b.mark + b.text), ['▶ Yes.']);
 });

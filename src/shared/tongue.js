@@ -60,8 +60,8 @@ export class Tongue {
     if (!hint || ![hint, ''].includes(winner(points, 1, 1.5))) this.lines = [...this.lines, points].slice(-LINES);
   }
 
-  /** The language of this line, by its own words or, if they do not tell, by the lines before. */
-  of(text) { return winner(signs(text), 1, 1.5) || this.language; }
+  /** The language of this line, by its own words or, if they do not tell, by the lines before. A single small word proves nothing: "on" is French as well as English. */
+  of(text) { return winner(signs(text), 2, 1.5) || this.language; }
 
   /** Out of a groan the speech model likes to make a word in some other language: はい in an English scene. */
   stray(text) {

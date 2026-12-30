@@ -46,6 +46,68 @@ test('a bar that closely fits the text is its background', () => {
   assert.deepEqual(textColors({ data, width, height }, { x: 58, y: 76, w: 106, h: 38 }).bg, [11, 15, 31]);
 });
 
+test('a bar is noticed behind a single character as well, and the row next to it keeps its own colours', () => {
+  const width = 300, height = 130, ground = [20, 20, 30], bar = [40, 70, 160], letters = [240, 240, 240];
+  const draw = (...areas) => { const data = new Uint8ClampedArray(width * height * 4); for (const [x0, y0, x1, y1, c] of [[0, 0, width, height, ground], ...areas]) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); return { data, width, height }; };
+  const word = (x, y, wide) => Array.from({ length: Math.ceil(wide / 9) }, (_, i) => [x + i * 9, y, x + i * 9 + 4, y + 20, letters]);
+  // The bar is hardly higher than the row: only further in its colour appears. "是" is as wide as it is high.
+  const one = draw([70, 40, 280, 72, bar], ...word(84, 46, 24)), c = textColors(one, { x: 80, y: 39, w: 32, h: 34 });
+  assert.deepEqual([c.bg, c.fg, c.tight], [bar, letters, true]);
+  // The four strokes of "口" are no bar, even if the edge runs right along them.
+  for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [2, 2]]) {
+    const square = draw([85, 45, 107, 48, letters], [85, 64, 107, 67, letters], [85, 45, 88, 67, letters], [104, 45, 107, 67, letters]), m = textColors(square, { x: 79 + dx, y: 39 + dy, w: 34, h: 34 });
+    assert.deepEqual([m.bg, m.fg], [ground, letters], `${[dx, dy]}`);
+    // Bold strokes cover more than what they enclose.
+    const bold = draw([85, 45, 107, 52, letters], [85, 60, 107, 67, letters], [85, 45, 91, 67, letters], [101, 45, 107, 67, letters]), n = textColors(bold, { x: 79 + dx, y: 39 + dy, w: 34, h: 34, text: '口' });
+    assert.deepEqual([n.bg, n.fg], [ground, letters], `bold, ${[dx, dy]}`);
+  }
+  // Bold letters without a bar, such as "T" and "HEH": the gaps between them go from top to bottom. The edge inside runs through the strokes.
+  const T = textColors(draw([85, 45, 109, 51, letters], [94, 51, 101, 74, letters]), { x: 80, y: 40, w: 34, h: 40, text: 'T' }), H = (x) => [[x, 45, x + 9, 75, letters], [x + 9, 54, x + 13, 64, letters], [x + 13, 45, x + 22, 75, letters]], E = (x) => [[x, 45, x + 9, 75, letters], ...[45, 56, 67].map((y) => [x + 9, y, x + 20, y + 8, letters])];
+  assert.deepEqual([T.bg, T.fg], [ground, letters]);
+  const heh = textColors(draw(...H(80), ...E(104), ...H(126), ...E(150), ...E(172)), { x: 75, y: 39, w: 122, h: 42, text: 'HEHEE' });
+  assert.deepEqual([heh.bg, heh.fg], [ground, letters]);
+  // The same letters in a bar that is two pixels larger.
+  const dark = (list) => list.map((a) => [...a.slice(0, 4), ground]), inBar = textColors(draw([78, 43, 194, 77, [250, 210, 80]], ...dark([...H(80), ...E(104), ...H(126), ...E(150), ...E(172)])), { x: 73, y: 37, w: 126, h: 46, text: 'HEHEE' });
+  assert.deepEqual([inBar.bg, inBar.fg, inBar.tight], [[250, 210, 80], ground, true]);
+  // The box of the short word below reaches into the bar. That is neither its ground nor the colour of its letters.
+  const two = draw([70, 30, 280, 66, [255, 255, 255]], ...word(84, 72, 24).map((a) => [...a.slice(0, 4), [200, 180, 90]])), d = textColors(two, { x: 80, y: 64, w: 32, h: 34 });
+  assert.deepEqual([d.bg, d.fg], [ground, [200, 180, 90]]);
+  // The text is almost as long as the bar, so one side of the edge lies outside of it: uneven there, but not right at the letters.
+  const three = (end) => textColors(draw([20, 34, end, 88, [120, 140, 200]], ...word(40, 50, 200)), { x: 36, y: 42, w: 210, h: 34 }), e = three(248), f = three(280), g = three(243);
+  assert.deepEqual([e.bg, e.tight, e.calm, e.spread > 11], [[120, 140, 200], false, true, true]);
+  assert.deepEqual([f.bg, f.tight, f.calm, f.spread], [[120, 140, 200], false, true, 0]);
+  assert.deepEqual([g.bg, g.calm], [[120, 140, 200], false]); // a frame or a picture right at the letters
+  // The bar ends exactly where the box does.
+  const h = textColors(draw([20, 34, 280, 76, [70, 80, 110]], ...word(40, 50, 200)), { x: 36, y: 42, w: 210, h: 34 });
+  assert.deepEqual([h.bg, h.tight, h.calm, h.spread > 11], [[70, 80, 110], false, true, true]);
+});
+
+test('a frame around a row or lines above and below it are no bar, but a bar may have a border', () => {
+  const width = 300, height = 110, ground = [20, 20, 30], white = [240, 240, 240], gold = [200, 160, 60], blue = [60, 90, 170];
+  /** Letters 26 pixels high from x = 60 on; d: how far from them the lines are, t: how thick. */
+  const see = (wide, text, paint) => {
+    const data = new Uint8ClampedArray(width * height * 4), fill = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); };
+    fill(0, 0, width, height, ground); paint(fill, 60 + wide);
+    for (let x = 60; x < 60 + wide; x += 12) { fill(x, 40, x + 5, 66, white); fill(x + 5, 50, x + 9, 55, white); }
+    return [0, 2, 4].map((p) => textColors({ data, width, height }, { x: 58 - p, y: 38 - p, w: wide + 4 + 2 * p, h: 30 + 2 * p, text }));
+  };
+  const frame = (d, t, c, inside = ground) => (fill, end) => { fill(60 - d - t, 40 - d - t, end + d + t, 66 + d + t, c); fill(60 - d, 40 - d, end + d, 66 + d, inside); };
+  const lines = (d, t, c) => (fill, end) => { fill(54, 40 - d - t, end + 6, 40 - d, c); fill(54, 66 + d, end + 6, 66 + d + t, c); };
+  for (const [wide, text] of [[180, 'Save your progress?'], [33, '是']]) for (const d of [3, 5, 8]) for (const [t, c] of [[1, white], [2, gold], [2, white]]) {
+    for (const [name, paint] of [['frame', frame(d, t, c)], ['lines', lines(d, t, c)]]) for (const r of see(wide, text, paint)) assert.deepEqual([r.bg, r.fg], [ground, white], `${name} ${[text, d, t]}`);
+    for (const r of see(wide, text, frame(d, t, c, blue))) assert.deepEqual([r.bg, r.fg], [blue, white], `border ${[text, d, t]}`);
+    for (const r of see(wide, text, (fill, end) => fill(60, 66 + d, end, 66 + d + t, c))) assert.deepEqual([r.bg, r.fg], [ground, white], `underlined ${[text, d, t]}`);
+  }
+  // The bar ends where the letters do, and something of its colour stands above it: the soft edges of the row before.
+  for (const r of see(180, 'Save your progress?', (fill, end) => { fill(56, 37, end + 4, 66, blue); for (let x = 70; x < end; x += 20) fill(x, 32, x + 2, 34, blue); })) assert.deepEqual([r.bg, r.fg, r.tight], [blue, white, true]);
+  // Letters with a dark shadow that fills the gaps between them, in a bar with soft edges; the shadows of the row above reach into the picture as well.
+  for (const r of see(180, 'Save your progress?', (fill, end) => { fill(54, 35, end + 6, 71, [42, 56, 100]); fill(55, 36, end + 5, 70, blue); fill(58, 47, end + 2, 58, ground); for (let x = 60; x < end; x += 12) { fill(x - 2, 38, x + 7, 68, ground); fill(x, 29, x + 8, 34, [70, 70, 80]); } }).slice(1)) assert.deepEqual([r.bg, r.fg, r.tight], [blue, white, true]);
+  // The same with an edge that is soft over two pixels: neither the outermost row nor the next one shows the colour of the bar.
+  for (const r of see(180, 'No', (fill, end) => { fill(54, 35, end + 6, 71, [42, 56, 100]); fill(56, 37, end + 4, 69, blue); for (let x = 60; x < end; x += 12) fill(x, 29, x + 8, 34, [70, 70, 80]); }).slice(1)) assert.deepEqual([r.bg, r.fg, r.tight], [blue, white, true]);
+  // A ground that is hardly brighter than its surroundings is no bar, and neither is the mixture at the edges of soft letters.
+  for (const r of see(180, 'Save your progress?', (fill, end) => { for (let x = 60; x < end; x += 12) { fill(x - 1, 39, x + 6, 67, [56, 56, 66]); fill(x + 5, 49, x + 10, 56, [56, 56, 66]); } })) assert.deepEqual([r.bg, r.tight], [ground, false]);
+});
+
 test('the colour of very thin letters is not taken for that of the ground', () => {
   const width = 300, height = 40, data = new Uint8ClampedArray(width * height * 4).fill(255);
   for (let i = 0; i < data.length; i += 4) data.set([18, 20, 34], i);
