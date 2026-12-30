@@ -146,6 +146,7 @@ async function onText(event) {
     // Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later.
     while (current === me && foreign()) {
       await pause(3000);
+      if (current !== me) return;
       from = await origin(event, true);
       if (!foreign()) await pause(1000);
       else if (current === me && from === 'elsewhere' && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
@@ -322,8 +323,9 @@ async function frameText() {
   standing = { key: null };
   const game = titled(await answer), late = performance.now() - asked > 400;
   finder.stop();
-  // Nobody changes windows in less time than that. A later answer counts only if the same window is still in front of all others.
-  const certain = game && (!late || (windows.length > 0 && (await openWindows())?.[0]?.id === windows[0].id));
+  // Nobody changes windows in less time than that. A later answer counts only if no window has come, gone or changed its place.
+  const order = (list) => list?.map((w) => w.id).join();
+  const certain = game && (!late || (windows.some((w) => numberOf(w) === numberOf(game)) && order(await openWindows()) === order(windows)));
   timing('framed', { certain: Boolean(certain), ms: Math.round(performance.now() - asked) });
   if (!certain || front !== guess) return;
   front = new Front(game, true);
@@ -383,10 +385,14 @@ function onOurs(event) {
   return x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
 }
 
-/** The window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
+/**
+ * The window on which this text stands. The answer holds for a while if the same windows are in front of the game.
+ * again: the text is held back because of the last answer. As the player may have changed windows just then, that one has to be given twice.
+ */
 function windowOf(event, windows, again) {
   const at = windows.findIndex((w) => w.id === front.id), key = windows.slice(0, at < 0 ? 3 : at).map((w) => w.id).join();
-  if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) standing = { key, at: performance.now(), answer: windowUnder(middleOf(event)) };
+  const other = key !== standing.key;
+  if (other || (again ? !standing.twice : performance.now() - standing.at > 10_000)) standing = { key, at: performance.now(), twice: again && !other, answer: windowUnder(middleOf(event)) };
   return standing.answer;
 }
 

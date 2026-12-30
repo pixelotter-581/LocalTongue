@@ -123,9 +123,12 @@ test('a clock or a notification in front of all others does not give its name to
 
 test('the player goes on to the browser before Windows has answered', async () => {
   // The answer names the browser then. It must not become the game, whose lines would all be held back.
-  for (const [windows, after] of [[[GAME, BROWSER], [BROWSER, GAME]], [[NEWS, GAME, BROWSER], [BROWSER, GAME]], [[GAME, BROWSER], [BROWSER]]]) {
+  // A clock that is always in front proves nothing: it is there before and after. Nor does a browser that was the first in the list because the game was too busy to be in it.
+  const CLOCK = win(16, 'Clock'), changes = [[[GAME, BROWSER], [BROWSER, GAME]], [[NEWS, GAME, BROWSER], [BROWSER, GAME]], [[GAME, BROWSER], [BROWSER]],
+    [[CLOCK, GAME, BROWSER], [CLOCK, BROWSER, GAME]], [[CLOCK, GAME], [CLOCK, BROWSER, GAME]], [[BROWSER, FOLDER], [BROWSER, GAME, FOLDER]]];
+  for (const [windows, after] of changes) {
     await start({ region: null }, windows);
-    Object.assign(world, { answerTime: 700, under: () => world.windows[0] });
+    Object.assign(world, { answerTime: 700, under: () => world.windows.find((w) => w !== CLOCK) });
     await frames();
     world.windows = after;
     await wait(900);
@@ -133,7 +136,7 @@ test('the player goes on to the browser before Windows has answered', async () =
     world.windows = [GAME, BROWSER];
     for (const text of ['The first line of the game.', 'And the second one.']) assert.ok(await comes(text), text);
     assert.ok(await demon('A demon speaks in red letters.'));
-    assert.notEqual(state().game, BROWSER.name);
+    if (windows.includes(GAME)) assert.notEqual(state().game, BROWSER.name);
   }
 });
 
@@ -144,6 +147,17 @@ test('a late answer counts if nothing has changed in the meantime', async () => 
   assert.ok(await until(() => state().game === 'My Game'));
   Object.assign(world, { answerTime: 1, windows: [BROWSER, GAME], under: () => BROWSER });
   assert.equal(await web(), false);
+});
+
+test('a wrong answer, given while the player changed windows, does not hold a line back for good', async () => {
+  await start({ region: null }, [win(16, 'Clock'), GAME, BROWSER]);
+  world.under = () => GAME;
+  await frames();
+  assert.ok(await comes('The first line of the game.'));
+  let asked = 0;
+  world.under = () => (asked++ ? GAME : BROWSER);
+  assert.ok(await demon('A demon speaks in red letters.', 9000));
+  assert.equal(asked, 2);
 });
 
 test('what stands on our own window is not taken for the game', async () => {
