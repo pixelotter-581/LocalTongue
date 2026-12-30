@@ -38,6 +38,7 @@ export class BrowserWindow extends EventEmitter {
   getBounds() { return this.bounds; } setBounds(bounds) { this.bounds = bounds; }
   isVisible() { return this.visible; } show() { this.visible = true; } showInactive() { this.visible = true; } hide() { this.visible = false; }
   isDestroyed() { return this.dead; } destroy() { this.dead = true; this.visible = false; this.emit('closed'); }
+  isFocused() { return Boolean(this.focused); } isMinimized() { return false; } getMediaSourceId() { return 'window:7:0'; }
   moveTop() {} focus() {} restore() {} minimize() {} setIgnoreMouseEvents() {} setAlwaysOnTop() {} setContentProtection() {}
 }
 const display = { id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };

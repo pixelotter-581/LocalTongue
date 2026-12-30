@@ -146,6 +146,35 @@ test('a late answer counts if nothing has changed in the meantime', async () => 
   assert.equal(await web(), false);
 });
 
+test('what stands on our own window is not taken for the game', async () => {
+  const over = { visible: true, focused: true, bounds: { x: 100, y: 700, width: 1300, height: 380 } }, window = () => world.sent.findLast((m) => m.channel === 'state').window;
+  // As a rule our window is not in the picture: the game's text is read below it, and its translation stands in the list.
+  await start({}, [win(7, 'LocalTongue'), GAME, BROWSER]);
+  Object.assign(window(), over);
+  await on();
+  assert.ok(await comes('The first line of the game.'));
+  for (const focused of [true, false]) {
+    // It is in the picture if the player wants it to be seen in recordings.
+    await start({ visibleInRecordings: true }, [win(7, 'LocalTongue'), GAME, BROWSER]);
+    const ui = window();
+    Object.assign(ui, over, { focused });
+    await on();
+    appears('Auto: detect the language', { size: 15 });
+    await wait(3500);
+    assert.equal(shown(), null, `focused ${focused}`);
+    assert.equal(world.requests.length, 0);
+    assert.equal(world.sent.filter((m) => m.channel === 'subtitle' && m.data?.note).length, 0, 'and nobody has to be told');
+    // The player goes on with the game, whether our window is still there behind it or not.
+    Object.assign(ui, { focused: false });
+    world.windows = [GAME, win(7, 'LocalTongue'), BROWSER];
+    for (const text of ['The first line of the game.', 'And the second one.']) assert.ok(await comes(text), text);
+    assert.ok(await demon('A demon speaks in red letters.'));
+    // Beside our window the game goes on as well.
+    Object.assign(ui, { focused: true, bounds: { x: 1400, y: 100, width: 400, height: 900 } });
+    assert.ok(await comes('The third line of the game.'));
+  }
+});
+
 test('a text on another window is explained once, in case the frame was drawn over the wrong one', async () => {
   await start({}, [BROWSER, GAME]);
   await on();

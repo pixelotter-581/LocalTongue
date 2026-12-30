@@ -9,7 +9,7 @@ import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
 import { colon } from '../shared/prompt.js';
 import { Conversation } from './conversation.js';
-import { Front } from './front.js';
+import { Front, numberOf } from './front.js';
 import { normalSpeed, windowAt, windowFinder } from './system.js';
 import { inventedSpeech, soundsOnly, speakingTime } from '../shared/segmenter.js';
 import { Tongue } from '../shared/tongue.js';
@@ -139,15 +139,16 @@ async function onText(event) {
   const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now(), before };
   current = me;
   let from = await origin(event);
-  if (from === 'elsewhere') {
-    timing('elsewhere', { text: event.text });
+  const foreign = () => from === 'elsewhere' || from === 'ours';
+  if (foreign()) {
+    timing(from, { text: event.text });
     if (current === me) dialogueOverlay.send('dialogue', null);
     // Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later.
-    while (current === me && from === 'elsewhere') {
+    while (current === me && foreign()) {
       await pause(3000);
       from = await origin(event, true);
-      if (from !== 'elsewhere') await pause(1000);
-      else if (current === me && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
+      if (!foreign()) await pause(1000);
+      else if (current === me && from === 'elsewhere' && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
     }
   }
   if (current !== me) return;
@@ -353,8 +354,11 @@ async function openWindows() {
   const began = performance.now();
   const all = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).catch(() => null);
   timing('windows', { n: all?.length, ms: Math.round(performance.now() - began) });
+  const mine = ui && !ui.isDestroyed() ? numberOf({ id: ui.getMediaSourceId() }) : null, at = all?.findIndex((w) => numberOf(w) === mine) ?? -1;
+  foremost = at >= 0 && !all.slice(0, at).some(titled);
   return all?.map(titled).filter(Boolean);
 }
+let foremost = false; // whether our own window came before all others in the last list
 /** A window under the title it goes by here; null if it has none or cannot be a game. */
 function titled(window) {
   const name = window?.name.replace(/\s+/g, ' ').trim().slice(0, 80);
@@ -371,13 +375,18 @@ async function windowUnder({ x, y }) {
   return titled(under);
 }
 
+function middleOf(event) { const { o, place } = frame(event), b = place(event.box); return { x: o.x + b.x + b.w / 2, y: o.y + b.y + b.h / 2 }; }
+/** Does this text stand on our own window, provided that it is in front? As a rule it is left out of the picture (protectWindow), but not if the player wants it to be seen in recordings. */
+function onOurs(event) {
+  if (!settings.get('visibleInRecordings') || !ui || ui.isDestroyed() || !ui.isVisible() || ui.isMinimized()) return false;
+  const { x, y } = middleOf(event), b = ui.getBounds();
+  return x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height;
+}
+
 /** The window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
 function windowOf(event, windows, again) {
   const at = windows.findIndex((w) => w.id === front.id), key = windows.slice(0, at < 0 ? 3 : at).map((w) => w.id).join();
-  if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) {
-    const { o, place } = frame(event), b = place(event.box);
-    standing = { key, at: performance.now(), answer: windowUnder({ x: o.x + b.x + b.w / 2, y: o.y + b.y + b.h / 2 }) };
-  }
+  if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) standing = { key, at: performance.now(), answer: windowUnder(middleOf(event)) };
   return standing.answer;
 }
 
@@ -390,8 +399,9 @@ async function windowsAndGame() {
   }
 }
 
-/** Does this text belong to the game, or to another window that lies over it? Windows is asked only if it looks different from the game's. */
+/** Does this text belong to the game, or to another window that lies over it, perhaps to ours? Windows is asked only if it looks different from the game's. */
 async function origin(event, again = false) {
+  if (onOurs(event) && ui.isFocused()) return 'ours';
   if (!front.sure) return 'unsure'; // which window is the game is not known, and nobody has to wait for that
   const since = performance.now() - lookedAt;
   if (front.usual(event)) {
@@ -406,6 +416,7 @@ async function origin(event, again = false) {
   }
   lookedAt = performance.now();
   const windows = await windowsAndGame(), where = front.where(windows);
+  if (foremost && onOurs(event)) return 'ours';
   return where === 'game' || !windows || front.id === null ? where : front.where(windows, await windowOf(event, windows, again));
 }
 
