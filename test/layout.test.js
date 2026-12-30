@@ -63,8 +63,18 @@ test('small print below the text is left out', () => {
 
 test('people who are called by what they do, and names that end like a word before a noun', () => {
   const white = { fg: [250, 250, 250] }, color = { fg: [250, 220, 90] }, box = (name, text) => readDialogue([{ ...row(name, 20, 0, name.length * 28), color }, { ...row(text, 20, 40, text.length * 26), color: white }]).speaker;
-  for (const [name, text] of [['掌柜的', '客官，里面请！'], ['看门的', '没有令牌，谁也不许进去。'], ['算命的', '施主，你最近要小心。'], ['志の', 'お帰りなさいませ。']]) assert.equal(box(name, text), name);
+  for (const [name, text] of [['掌柜的', '客官，里面请！'], ['看门的', '没有令牌，谁也不许进去。'], ['算命的', '施主，你最近要小心。']]) assert.equal(box(name, text), name);
   for (const [name, text] of [['我的', '钥匙在哪里？'], ['他们的', '船已经走了。'], ['君の', '名前は？']]) assert.equal(box(name, text), '', name);
+  // The first row of a sentence, in a colour of its own or centred. Only what stands by itself is a name.
+  const sentences = [['北の', '洞窟には竜がいるらしい'], ['最後の', '戦いが始まろうとしている'], ['あの', '山の向こうに村がある'], ['国王的', '宝剑昨天夜里不见了'], ['看见的', '人都不敢说话'], ['所有的', '人都在广场上等着你']];
+  for (const [first, text] of sentences) {
+    assert.equal(box(first, text), '', first);
+    assert.equal(readDialogue([row(first, 450 - first.length * 14, 0, first.length * 28), row(text, 450 - text.length * 14, 40, text.length * 28)]).speaker, '', `${first}, centred`);
+  }
+  assert.equal(readDialogue([{ ...row('志の', 20, 0, 56), color }, { ...row('お帰りなさいませ。', 20, 62, 230), color: white }]).speaker, '志の');
+  // The second row is just being typed, and it begins with a coloured word.
+  for (const [first, text] of [['Long ago there lived', 'a dragon'], ['Nobody has ever seen', 'the Black Rider'], ['Ich suche schon lange', 'die Silberkrone']]) assert.equal(readDialogue([{ ...row(first, 20, 0, first.length * 13), color: white }, { ...row(text, 20, 40, text.length * 13), color }]).speaker, '', first);
+  for (const name of ['Old man', 'Voice from the well', 'Guard at the gate', 'Captain von Stahl']) assert.equal(readDialogue([{ ...row(name, 20, 0, name.length * 13), color }, { ...row('Nobody goes in there after dark.', 20, 40, 420), color: white }]).speaker, name);
 });
 
 test('does not mistake ordinary text for a speaker', () => {

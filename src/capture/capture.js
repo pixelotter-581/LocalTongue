@@ -1,6 +1,6 @@
 // Hidden window that looks at the screen and listens to what the computer plays. Nothing is stored:
 // pictures and sound go to the background worker and are forgotten.
-import { withoutLetters } from '../shared/backdrop.js';
+import { Ground } from '../shared/backdrop.js';
 import { Watcher } from '../shared/watch.js';
 
 const TICK = 60; // ms between looks at the framed area
@@ -153,22 +153,29 @@ const read = (image, recogniser, afresh) => new Promise((resolve) => {
 });
 
 let watched = null, place = '';
+const ground = new Ground();
+let serial = 0; // tells which line a picture of the ground belongs to
 const watcher = new Watcher({
   async read(image, afresh) {
     const { found, ms } = await read(image, watched.recogniser, afresh);
     return found && { ...found, ms, image };
   },
   emit({ image, ...event }) {
-    // In front of a moving scene a still piece of it would stand out more than a plate.
-    if (event.answers) event.answers = event.answers.map((a) => ({ ...a, patch: event.moving || a.color.tight || a.color.spread < 3 ? null : withoutLetters(image, [a], a.lineHeight) }));
-    else if (event.type === 'line' && !event.moving) event.patch = withoutLetters(image, [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], event.lineHeight);
+    if (event.type === 'line') {
+      event.serial = ++serial;
+      // A bar or a button fills itself. Everything else gets the game's own picture without the letters.
+      const groups = event.answers ? event.answers.map((a) => ({ texts: a.color.tight ? null : [a], tall: a.lineHeight, plain: a.color.spread < 3 }))
+        : [{ texts: [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], tall: event.lineHeight }];
+      const patches = ground.begin(image, groups, event.moving);
+      if (event.answers) event.answers = event.answers.map((a, i) => ({ ...a, patch: patches[i] })); else [event.patch] = patches;
+    } else if (!event.goesOn) ground.end();
     window.lt.call('text', event);
   },
 });
 
 function watch(next) {
   const now = JSON.stringify(next);
-  if (now !== place) watcher.reset();
+  if (now !== place) { watcher.reset(); ground.end(); }
   place = now;
   watched = next;
 }
@@ -179,6 +186,8 @@ function tick() {
   const image = fresh && latest ? crop(latest, watched.region) : null;
   fresh = false;
   watcher.tick(image).catch(fail);
+  const patches = image && ground.next(image);
+  if (patches) window.lt.call('ground', { serial, patches });
 }
 /** For looking in from outside while testing. */
 window.report = () => ({ port: Boolean(port), state, tracks: stream?.getTracks().map((x) => `${x.kind} ${x.readyState}`), latest: latest && [latest.displayWidth, latest.displayHeight], output, attempts, last: watcher.sent?.text, busy: watcher.busy, moved: Math.round(performance.now() - watcher.movedAt), waiting: waiting.size, timer: Boolean(timer) });

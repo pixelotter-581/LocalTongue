@@ -193,9 +193,51 @@ function behind({ data, width }, r, closer = [], text = '') {
 }
 
 /**
+ * Letters with an edge or a shadow have two colours, and in front of a bright scene the dark edge stands out more than white letters do.
+ * Which of the two are the letters? Those that lie inside the other, or at its left: shadows fall to the right.
+ * Only for more than one character: a single one may be a frame itself. fg: the colour that stands out. Returns the other one and whether it is that of the letters, or null if there are no two.
+ */
+function secondColour({ data, width }, { x0, x1, y0, y1 }, h, fg, bg) {
+  const off = (i, c) => Math.max(Math.abs(data[i] - c[0]), Math.abs(data[i + 1] - c[1]), Math.abs(data[i + 2] - c[2]));
+  const wide = Math.max(3, Math.round(0.22 * h)), found = [];
+  let gaps = 0;
+  // In every narrow gap between two pieces of the first colour: the point that is farthest from it.
+  for (let y = y0; y <= y1; y++) for (let x = x0, i = (y * width + x0) * 4, last = -1; x <= x1; x++, i += 4) {
+    if (off(i, fg) >= 60) continue;
+    if (last >= 0 && x - last > 1 && x - last - 1 <= wide) {
+      let far = 0, at = 0;
+      for (let j = (y * width + last + 1) * 4; j < i; j += 4) if (off(j, fg) > far) { far = off(j, fg); at = j; }
+      gaps++;
+      if (off(at, bg) > 30) found.push([far, data[at], data[at + 1], data[at + 2]]);
+    }
+    last = x;
+  }
+  if (found.length < Math.max(8, 0.45 * gaps)) return null;
+  found.sort((a, b) => b[0] - a[0]);
+  const colour = [1, 2, 3].map((k) => median(found.slice(0, Math.ceil(found.length / 3)).map((p) => p[k])));
+  if (found.filter((p) => colour.every((v, k) => Math.abs(p[k + 1] - v) < 40)).length < 0.45 * gaps) return null; // only the scene, now this and now that
+  // Pieces of the first and of the second colour along every row of pixels: how many there are, how many lie between two of the other, how many have one at the left.
+  const all = [0, 0], inside = [0, 0], follows = [0, 0];
+  for (let y = y0; y <= y1; y++) for (let x = x0, i = (y * width + x0) * 4, kind = -1, end = -9, joined = false; x <= x1; x++, i += 4) {
+    const now = off(i, fg) < 60 ? 0 : off(i, colour) < 45 ? 1 : -1;
+    if (now < 0) continue;
+    if (now !== kind || x > end + 1) {
+      const meets = now === 1 - kind && x - end < 4;
+      if (meets) { follows[now]++; if (joined) inside[kind]++; }
+      all[now]++; kind = now; joined = meets;
+    }
+    end = x;
+  }
+  const [a, b] = inside.map((n, k) => n / Math.max(1, all[k])), shadow = Math.max(a, b) < 0.4;
+  if (b - a > 0.5 || (shadow && follows[0] > 2.5 * follows[1])) return { colour, letters: true };
+  return a - b > 0.5 || (shadow && follows[1] > 2.5 * follows[0]) ? { colour, letters: false } : null;
+}
+
+/**
  * Colours of a piece of text: the background around it, the letters, and how even the
  * background is. The overlay uses them to look as if the game itself had drawn the translation.
- * box.text: what stands there, if that is known already. tight: there is no more room around the letters; calm: right at the letters the ground is even, though a little further out something else may begin
+ * box.text: what stands there, if that is known already. tight: there is no more room around the letters; calm: right at the letters the ground is even, though a little further out something else may begin;
+ * edge: the colour the game draws around the letters or as their shadow, if that shows
  */
 export function textColors(img, box) {
   const { data, width } = img;
@@ -235,8 +277,9 @@ export function textColors(img, box) {
   // same line from the background colour, only farther out, it is the true colour; else it is something else, such as a light.
   const core = top.slice(0, Math.max(4, Math.floor(top.length / 3)));
   if (alike(bg, middle(top), middle(core))) top = core;
-  const fg = middle(top);
-  return { bg, fg, tight, calm, spread: Math.round(spread), contrast: Math.round(top.length ? median(top.map((p) => p[0])) / 3 : 0) };
+  const fg = middle(top), contrast = Math.round(top.length ? median(top.map((p) => p[0])) / 3 : 0), second = contrast > 40 && box.w > 1.4 * box.h ? secondColour(img, { x0, x1, y0: first, y1: end }, box.h, fg, bg) : null;
+  if (second?.letters) return { bg, fg: second.colour, edge: fg, tight, calm, spread: Math.round(spread), contrast: Math.max(26, Math.round(second.colour.reduce((s, v, k) => s + Math.abs(v - bg[k]), 0) / 3)) };
+  return { bg, fg, ...(second && { edge: second.colour }), tight, calm, spread: Math.round(spread), contrast };
 }
 
 /**

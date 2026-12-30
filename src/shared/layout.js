@@ -78,7 +78,8 @@ export function splitSpeaker(rows, known = new Set()) {
   const [a, b] = rows;
   const short = [...name].length <= (isCjk(name[0] ?? '') ? 10 : 24) && name.split(/\s+/).length <= 4;
   const looksLikeName = /^[\p{Lu}\p{Lo}\d?？]/u.test(name) && (!ENDS.test(name) || /^[?？]+$/.test(name) || /\b(Mr|Mrs|Ms|Dr|St)\.$/.test(name)) && !/[,;，、]/.test(name);
-  if (!short || !looksLikeName || (goesOn(name) && !(CALLED.test(name) && !WHOSE.test(name)))) return { speaker: '', rows };
+  const called = CALLED.test(name) && !WHOSE.test(name);
+  if (!short || !looksLikeName || (goesOn(name) && !called)) return { speaker: '', rows };
   const gap = b.y - (a.y + a.h);
   const next = rows[2] ? rows[2].y - (b.y + b.h) : 0;
   const apart = gap > 0.45 * b.h || (rows[2] && gap > next + 0.25 * b.h);
@@ -90,6 +91,10 @@ export function splitSpeaker(rows, known = new Set()) {
   const hue = amid ? 0 : colorDistance(a.color?.fg, b.color?.fg), resized = a.size > 0 && b.size > 0 && Math.max(a.size, b.size) > 1.18 * Math.min(a.size, b.size);
   // One sign alone may be chance, two together are not. A clearly different colour is enough.
   const signs = [muchShorter, apart, differs, shifted, resized, hue > 25].filter(Boolean).length;
+  // "北の / 洞窟には竜がいるらしい" is a sentence, even if its first row is centred or coloured. Such a name has to stand by itself.
+  // Nor is "Long ago there lived" anybody, though "Voice from the well" may be.
+  const said = name.split(/\s+/).slice(1).filter((w) => LOWER.test(w) && !BEFORE_MORE.has(w) && !/^(?:at|in|on|by)$/.test(w)).length > 1;
+  if (((called && !TRADE.test(name)) || said) && !apart && !resized && !/[:：]$/.test(first)) return { speaker: '', rows };
   if (/[:：]$/.test(first) || hue > 55 || (signs > 1 && (muchShorter || resized || hue > 25))) {
     return { speaker: name, rows: rows.slice(1), nameRow: a };
   }
@@ -137,7 +142,8 @@ export function readDialogue(lines, known) {
   const text = rows.reduce((s, r) => joinText(s, r.text.trim()), '').replace(/^[,.;:·•]\s+(?=\p{L})/u, '').replace(/\s*[▼▽▾▿▶▷►▸◆◇●■□⌄∨˅•»]+$/u, '').replace(/(?<=[^\d][.!?…。！？])\s?[º°˚ª·∙]+$/u, ''); // a light behind the last letter; but "1.º"
   const box = rows.length ? rows.reduce(union) : null;
   const lineHeight = middleOf(rows.map((r) => r.h));
-  return { speaker, text, box, nameBox: nameRow ? { x: nameRow.x, y: nameRow.y, w: nameRow.w, h: nameRow.h } : null, lineHeight, size: typeOf(rows), nameSize: nameRow?.size, rows: rows.length };
+  const color = rows.filter((r) => r.color?.contrast > 25).sort((a, b) => b.w - a.w)[0]?.color; // not that of the name, which may be longer than "Wait."
+  return { speaker, text, box, nameBox: nameRow ? { x: nameRow.x, y: nameRow.y, w: nameRow.w, h: nameRow.h } : null, lineHeight, size: typeOf(rows), nameSize: nameRow?.size, color, spans: rows.map(({ x, w, h }) => ({ x, w, h })) };
 }
 
 /** Everything the watcher and the display need to know about a dialogue box that has just been read. known: who has spoken before. */
@@ -148,7 +154,7 @@ export function describe(lines, known) {
   const found = readDialogue(lines, known);
   // "…", a number, a light in the picture, a lone "A" that is the sign for the next page: nothing to translate
   if (!/\p{L}/u.test(found.text) || /^[\p{Script=Latin}\p{Script=Cyrillic}]$/u.test(found.text)) found.text = '';
-  return { ...found, colours: found.text ? colours : [], color: colours[0], nameColor: lines[0]?.color, conf: lines.reduce((s, l) => s + l.conf, 0) / Math.max(1, lines.length) };
+  return { ...found, colours: found.text ? colours : [], color: found.color ?? colours[0], nameColor: lines[0]?.color, conf: lines.reduce((s, l) => s + l.conf, 0) / Math.max(1, lines.length) };
 }
 
 /** The end of a sentence, "1." or "(2)" or a dash in front of an entry, "Weight: 3" */
@@ -160,14 +166,14 @@ const BEFORE_MORE = new Set(('the a an of to and or with for from your der die d
   'и в на с от из для к по за не i w z na od dla że').split(' '));
 /** With these a short answer may end all the same: "Someone to talk to", "Komm mit", "Let him die". */
 const MAY_END = new Set('to of with for from an die du das ein da um uma mit von auf aus zu für bei uno una une avec pour за'.split(' '));
-const PARTICLE = /[を를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u;
+export const PARTICLE = /[を를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u;
 /** The sentence goes on in the next row: behind a comma, a small word, or a particle ("村の中央に", "마법을"). answer: a whole answer may stand here as well, such as "是的", "北へ" or "Komm mit". */
 export function goesOn(text, answer = false) {
   const last = text.includes(' ') ? text.split(/[\s'’(]/).at(-1) : '';
-  return /[,;，、与與把从從]$/u.test(text) || (!answer && PARTICLE.test(text)) || (BEFORE_MORE.has(last) && !(answer && MAY_END.has(last)));
+  return /[,;，、与與把从從]$|^(?:[こそあど]の|[こそあど]んな|ほんの)$/u.test(text) || (!answer && PARTICLE.test(text)) || (BEFORE_MORE.has(last) && !(answer && MAY_END.has(last)));
 }
-/** People who are called by what they do or whom they belong to: 掌柜的, 看门的, 志の. But not 我的 or 君の. */
-const CALLED = /^(?:[\p{Script=Han}]{2,3}的|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,2}の)$/u, WHOSE = /[我你您他她它们們谁誰这這那家己私俺僕君彼女]/u;
+/** People who are called by what they do or whom they belong to: 掌柜的, 看门的, 志の. But not 我的 or 君の. TRADE: a verb with its object, so hardly the beginning of a sentence; but not 看见的 or 说过的 */
+const CALLED = /^(?:[\p{Script=Han}]{2,3}的|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,2}の)$/u, WHOSE = /[我你您他她它们們谁誰这這那家己私俺僕君彼女]/u, TRADE = /^[掌看算当跑做打开赶说要卖送管守教唱种养][^过见到了着完出起来去]的$/u;
 const middleX = (r) => r.x + r.w / 2;
 /** Room that the first word of this row needs, with the space in front of it. */
 export const firstWord = (r) => (isCjk(r.text[0]) ? 2 : r.text.split(' ')[0].length + 1) * (r.w / Math.max(1, [...r.text].length));

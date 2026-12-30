@@ -14,6 +14,6 @@ export default {
   'set.title': '설정', 'set.looks': '모양', 'set.look': '번역문', 'set.blend': '원문 위에, 게임 색으로', 'set.plate': '원문 위에, 어두운 배경', 'set.below': '원문 아래에', 'set.textSize': '글자 크기', 'set.subSize': '자막 크기', 'set.subBack': '자막 배경 진하기', 'set.showOriginal': '자막 위에 원문 표시',
   'set.keys': '단축키', 'set.key.frame': '글자 영역 지정', 'set.key.screen': '화면 번역', 'set.key.voices': '음성 켜기/끄기', 'set.key.hide': '일시 정지하고 숨기기/계속', 'set.key.press': '키를 누르세요…', 'set.key.taken': '다른 프로그램이 이 키를 쓰고 있습니다.', 'set.key.none': '없음',
   'set.engine': '엔진', 'set.threads': 'CPU 스레드', 'set.threads.auto': '자동 ({n})', 'set.recordings': '녹화와 방송에도 번역 표시', 'set.recordings.note': '프로그램이 자기 번역을 읽지 않도록 번역이 지정한 영역 옆에 나타납니다.', 'set.ui': '이 창의 언어', 'set.models': '내려받은 모델', 'set.delete': '삭제({size})', 'set.delete.sure': '한 번 더 누르면 삭제됩니다', 'set.folder': '데이터 폴더 열기', 'set.about': '정보', 'set.about.text': 'LocalTongue {version}. GPL-3.0으로 배포되는 자유 소프트웨어입니다. 보고 들은 내용은 이 컴퓨터를 벗어나지 않습니다.', 'set.close': '닫기',
-  'pick.title': '대사가 나오는 자리를 끌어서 표시하세요', 'pick.note': '말하는 인물의 이름도 포함하세요. Esc로 취소.',
+  'pick.title': '대사가 나오는 자리를 끌어서 표시하세요', 'pick.note': '말하는 인물의 이름도 포함하세요. Esc로 취소.', 'pick.other': '이 글자는 영역을 표시한 창이 아닌 다른 창에 있어 번역하지 않습니다. 번역하려면 여기에서 영역을 다시 표시하세요.',
   'error.capture': '화면을 읽을 수 없습니다: {message}', 'error.reader': '글자와 음성을 읽는 부분이 여러 번 멈췄습니다. 프로그램을 다시 시작해 주세요.', 'error.close': '닫기', 'keys.hint': '게임은 테두리 없는 창 모드나 창 모드를 권장합니다.',
 };

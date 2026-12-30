@@ -68,6 +68,9 @@ export class Overlay {
     this.#show();
   }
 
+  /** Something new for what is on display. If nothing is, it is not wanted any more. */
+  refresh(channel, data) { if (this.filled && this.window && !this.window.isDestroyed()) this.window.webContents.send(`lt:${channel}`, data); }
+
   /** An empty window on top of a game can cost it speed, so it is shown only while there is something in it. */
   #show() {
     const w = this.window, wanted = this.filled && !this.hidden;
@@ -87,15 +90,18 @@ export class Overlay {
   destroy() { if (this.window && !this.window.isDestroyed()) this.window.destroy(); this.window = null; this.filled = false; }
 }
 
-/** Covers one screen and lets the player drag a box. Resolves to shares of that screen, or null. */
+/**
+ * Covers one screen and lets the player drag a box. Unlike the overlays it becomes the active window: a game that turns the view
+ * with the mouse only lets go of it when another window does. When it closes, Windows makes the game the active one again.
+ */
 export function pick(display) {
   const w = new BrowserWindow({
-    ...display.bounds, show: false, frame: false, transparent: true, resizable: false, movable: false, focusable: false, skipTaskbar: true,
+    ...display.bounds, show: false, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true,
     hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'LocalTongue', enableLargerThanScreen: true, webPreferences: secure,
   });
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setContentProtection(true);
-  w.loadFile(page('picker', 'picker.html')).then(() => { w.setBounds(display.bounds); w.showInactive(); });
+  w.loadFile(page('picker', 'picker.html')).then(() => { w.setBounds(display.bounds); w.show(); w.focus(); });
   return w;
 }
 

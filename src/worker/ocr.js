@@ -236,9 +236,14 @@ export class Ocr {
     return { lines: lines.sort((a, b) => a.y - b.y || a.x - b.x), recogniser, strange };
   }
 
-  /** Characters one below the other, with no other text beside them, are read one by one. Two such columns, or one on a whole screen, are more often a text that is written downwards, unless they say "是" and "否". */
+  /**
+   * Characters one below the other, with no other text beside them, are read one by one. Two such columns, or one on a whole screen, are more often a text that is written downwards, unless they say "是" and "否",
+   * or are as short as "右 左" and "上 下" below a row of text. A scroll bar or the border of the box is found as a tall box as well, but there are no characters in it.
+   */
   async #stack(img, found, boxes, options) {
-    const parts = boxes.some((b) => b !== found && (b.w > 1.5 * b.h || b.h > 1.6 * b.w) && Math.min(b.y + b.h, found.y + found.h) - Math.max(b.y, found.y) > 0.5 * Math.min(b.h, found.h)) ? null : stacked(img, found), rows = [];
+    const own = stacked(img, found), below = boxes.some((b) => b.w > 2.5 * b.h && b.y + b.h < found.y + 0.3 * found.w), short = (parts) => below && parts.length < 4;
+    const text = (b) => { const parts = b.w > 1.5 * b.h ? null : stacked(img, b); return parts ? !(short(parts) && short(own)) : b.w > 1.5 * b.h; };
+    const parts = own && boxes.some((b) => b !== found && Math.min(b.y + b.h, found.y + found.h) - Math.max(b.y, found.y) > 0.5 * Math.min(b.h, found.h) && text(b)) ? null : own, rows = [];
     for (const b of parts ?? []) rows.push(...await this.#row(img, b, parts, options));
     return parts && rows.length === parts.length && rows.every((l) => l.conf > 0.8 && CJK.test(l.text) && [...letters(l.text)].length === 1 && (!isScreen(img) || isYesOrNo(l.text))) ? rows.map((l) => ({ ...l, found })) : null;
   }

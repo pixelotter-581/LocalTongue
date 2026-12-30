@@ -45,6 +45,9 @@ function within(a, b) {
   return i >= 0 && !(letter.test(b.at(-1)) && letter.test(a[i + b.length] ?? '')) && !(letter.test(b[0]) && letter.test(a[i - 1] ?? ''));
 }
 
+/** A question. A speaker called "???" asks nothing. */
+const ASKS = /\p{L}[^\p{L}]*[?？]["'”’»」』)\]]*$/u;
+
 /**
  * What stays in its place while one line of dialogue follows the other does not belong to it: the buttons "Save" and
  * "Skip" below the text, the name of the place, or "Next" at the end of every line. Answers to choose from stand below
@@ -115,19 +118,27 @@ export class Fixtures {
   /** Could these two be answers to the same question? They stand beside each other, or not far below each other, though the selected one may be moved to the right. */
   static #company(r, l) {
     if (Fixtures.#level(r, l)) return [r, l].every((o) => [...o.text].length < 25 && !SENTENCE.test(o.text) && !isButtons(o.text)) && Math.abs(r.h - l.h) < 0.25 * l.h;
-    return Math.abs(r.y - l.y) < 4 * l.h && (Math.min(r.x + r.w, l.x + l.w) > Math.max(r.x, l.x) || Math.abs(r.x - l.x) < 1.6 * l.h);
+    return Math.abs(r.y - l.y) < 6 * l.h && (Math.min(r.x + r.w, l.x + l.w) > Math.max(r.x, l.x) || Math.abs(r.x - l.x) < 1.6 * l.h);
   }
 
-  /** Is this one of several entries below a question? Many games show the next question in the same moment, above the same answers. */
-  static #asked(l, lines) {
-    const question = lines.findLast((r) => r.y < l.y - 0.5 * l.h && /[?？]["'”’»」』)\]]*$/u.test(r.text));
-    return Boolean(question) && lines.some((r) => r !== l && r.y > question.y + 0.5 * question.h && /\p{L}{2}|\p{Lo}/u.test(r.text) && Fixtures.#company(r, l));
+  /**
+   * Could this be an answer? It stands below a question, for many games show the next question in the same moment, above the same answers. Or it is one of
+   * several entries below a text, all as large as the text itself: buttons are smaller. seen: the rows that count, with what stands beside them now
+   */
+  #answers(l, lines, speakers, seen) {
+    const above = lines.filter((r) => r.y < l.y - 0.5 * l.h && !speakers.has(r.text)), type = (r) => r.size || 0.76 * r.h, large = (r) => type(r) > 0.85 * Math.max(...above.map(type));
+    if (above.some((r) => ASKS.test(r.text))) return true;
+    // The last row of the text is no company. What belongs to the entries has stood there with another text as well.
+    const stays = ({ known, rest }) => known?.beside.some((t) => Fixtures.#other(t, rest)), near = (r) => (Fixtures.#level(r, l) ? !isButtons(r.text) : Fixtures.#company(r, l));
+    return above.length > 0 && large(l) && seen.some((s) => s.l !== l && above.some((r) => r !== s.l && r.y < s.l.y - 0.5 * s.l.h) && large(s.l) && Math.abs(s.l.h - l.h) < 0.25 * l.h && near(s.l) && stays(s));
   }
 
   /** Has it come back together with others? null if that cannot be told, because the text above them has come at the same time. */
   #together(o, l, lines, speakers) {
     const words = (r) => /\p{L}{2}|\p{Lo}/u.test(r.text) && !speakers.has(r.text), like = (g, r) => Fixtures.#level(g, r) && Fixtures.#column(g, r) && (g.text === r.text || grown(g.text, r.text) || similarity(g.text, r.text) > 0.6);
-    const beside = lines.filter((r) => r !== l && words(r) && Fixtures.#company(r, l)), others = beside.filter((r) => !o.gone.some((g) => like(g, r)));
+    // Two signs beside each other, "Next  Hide", may come with every finished line. Answers stand below a question, or they are as large as the text and close below it.
+    const above = lines.filter((r) => r.y < l.y - 0.5 * l.h && !speakers.has(r.text)), close = above.length > 0 && l.h > 0.85 * Math.min(...above.map((r) => r.h)) && l.y - Math.max(...above.map((r) => r.y + r.h)) < 1.5 * l.h;
+    const pair = close || above.some((r) => ASKS.test(r.text)), beside = lines.filter((r) => r !== l && words(r) && Fixtures.#company(r, l) && (pair || !Fixtures.#level(r, l))), others = beside.filter((r) => !o.gone.some((g) => like(g, r)));
     // Those that have been away as well belong to it for certain, even if one of them was found a little later.
     if (beside.some((r) => { const p = this.#known(r); return p?.gone && (others.includes(r) || !p.gone.some((g) => like(g, l))); })) return true;
     if (!others.length) return false;
@@ -152,9 +163,13 @@ export class Fixtures {
         const together = known.gone ? this.#together(known, l, lines, speakers) : false;
         if (known.gone) known.back ||= rest;
         if (together) known.beside = [];
-        // Rows that appear one after the other while a line is typed out are one and the same line.
-        const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest));
-        if (same >= 0) { if (!known.beside[same].startsWith(rest)) known.beside[same] = rest; } else if (together !== null && !Fixtures.#asked(l, lines)) known.beside.push(rest);
+        // Rows that appear one after the other while a line is typed out are one and the same line. Other entries stand at the end of both, so what comes before them is compared.
+        const begun = (t) => { let n = 0; while (n < t.length && t.at(-1 - n) === rest.at(-1 - n)) n++; return n < t.length && rest.startsWith(t.slice(0, t.length - n).trimEnd()); };
+        const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest) || begun(t)), asked = this.#answers(l, lines, speakers, seen);
+        if (same >= 0) {
+          if (asked && begun(known.beside[same])) known.beside.splice(same, 1); // it has turned out to be a question
+          else if (!known.beside[same].startsWith(rest)) known.beside[same] = rest;
+        } else if (together !== null && !asked && !known.beside.some((t) => t.endsWith(` ${rest}`))) known.beside.push(rest); // the other entries alone: no text stands there yet
       }
       this.all.splice(this.all.indexOf(known), 1);
       this.all.push(Object.assign(known, look));
@@ -182,7 +197,7 @@ const alike = (a, b) => a.startsWith(b) || b.startsWith(a) || similarity(a, b) >
 export class BoxReader {
   /** @param {import('./ocr.js').Ocr} ocr  @param {string} recogniser  'auto' or the name of one */
   constructor(ocr, recogniser = 'auto') {
-    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, ends: [], nameAt: null });
+    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, vain: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, ends: [], begun: [], nameAt: null });
   }
 
   /** @param {boolean} [o.afresh]  a second look: do not rely on the last picture */
@@ -191,7 +206,13 @@ export class BoxReader {
     const known = this.wanted !== 'auto' ? this.wanted : this.reads++ % 60 !== 59 && this.settled;
     if (afresh || (this.before && known !== this.before.recogniser)) this.before = null;
     const options = { recogniser: known || 'auto', maxSide, before: this.before, textHeight: this.before ? this.height : 0, places: this.places };
-    let { lines, recogniser, strange } = await this.ocr.read(image, options), own = this.fixtures.without(lines, this.speakers, image), found = describe(own, this.speakers);
+    let seen = await this.ocr.read(image, options);
+    // What cannot be read may be in another script. Choose anew at once, for a picture that stands still is not read a second time. If that was in vain, it is probably a pattern in the picture.
+    if (seen.strange && known && this.wanted === 'auto' && (this.vain < 2 || this.vain % 10 === 0)) {
+      const other = await this.ocr.read(image, { ...options, recogniser: 'auto', before: null, textHeight: 0 });
+      if (other.recogniser === known) this.vain++; else { seen = other; this.settled = other.recogniser; this.vain = 0; }
+    } else if (seen.strange) this.vain++;
+    let { lines, recogniser, strange } = seen, own = this.fixtures.without(lines, this.speakers, image), found = describe(own, this.speakers);
     if (!found.text && this.colours && this.#inked(image)) {
       // There are letters, but the picture behind them has led the finder astray. Look for the colour of the text alone.
       const other = await this.ocr.read(image, { ...options, textHeight: 0, findIn: onlyInk(image, this.colours) }), rows = this.fixtures.without(other.lines, this.speakers, image), better = describe(rows, this.speakers);
@@ -216,9 +237,22 @@ export class BoxReader {
       if (found.conf > 0.9 && !found.answers) this.#ended(own, image.width);
       if (found.speaker && found.nameBox && found.conf > 0.9) this.#nameSeen(found.nameBox);
     }
-    this.before = { recogniser: known || this.settled, image, lines };
+    this.before = { recogniser: recogniser ?? (known || this.settled), image, lines };
     // Once more over the whole text: a word may go on in the next row.
-    return { ...found, text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
+    return { ...found, centred: Boolean(found.text) && !found.answers && this.#centred(found, image.width), text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
+  }
+
+  /**
+   * Does the game centre its text? Rows of different length tell. If there is only one, the last text does that began at the same place or had the
+   * same middle. With nothing to go by, a short row in the middle of the frame counts as centred.
+   */
+  #centred({ text, spans }, width) {
+    const [first] = spans, near = (a, b) => Math.abs(a - b) < 0.35 * first.h, tells = (r) => near(r.x + r.w / 2, first.x + first.w / 2) - near(r.x, first.x);
+    this.begun = this.begun.filter((o) => !alike(o.text, text));
+    const told = Math.sign(spans.slice(1).reduce((n, r) => n + tells(r), 0)) || this.begun.map(tells).findLast(Boolean);
+    this.begun = [...this.begun, { text, ...first }].slice(-8);
+    const right = width - first.x - first.w;
+    return told ? told > 0 : spans.length === 1 && first.w < 0.6 * width && first.x > 0.15 * width && Math.abs(first.x - right) < 0.12 * width;
   }
 
   /** Keep the rows that have come furthest to the right, eight for every place where rows begin. What the frame cuts off is no text of the game. */

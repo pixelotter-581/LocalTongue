@@ -14,6 +14,6 @@ export default {
   'set.title': '設定', 'set.looks': '表示', 'set.look': '訳文', 'set.blend': '原文に重ねる（ゲームの色）', 'set.plate': '原文に重ねる（暗い背景）', 'set.below': '原文の下', 'set.textSize': '文字の大きさ', 'set.subSize': '字幕の大きさ', 'set.subBack': '字幕の背景の濃さ', 'set.showOriginal': '字幕の上に原文も表示する',
   'set.keys': 'キー', 'set.key.frame': '文字を囲む', 'set.key.screen': '画面を翻訳', 'set.key.voices': '音声のオン／オフ', 'set.key.hide': '一時停止して隠す／再開', 'set.key.press': 'キーを押してください…', 'set.key.taken': 'このキーは別のプログラムが使っています。', 'set.key.none': 'なし',
   'set.engine': 'エンジン', 'set.threads': 'CPUのスレッド数', 'set.threads.auto': '自動（{n}）', 'set.recordings': '録画や配信にも訳文を映す', 'set.recordings.note': 'プログラムが自分の訳文を読まないように、訳文は囲んだ範囲の横に表示されます。', 'set.ui': 'この画面の言語', 'set.models': 'ダウンロードしたモデル', 'set.delete': '削除（{size}）', 'set.delete.sure': 'もう一度押すと削除します', 'set.folder': 'データフォルダーを開く', 'set.about': 'このプログラムについて', 'set.about.text': 'LocalTongue {version}。GPL-3.0で公開されている自由ソフトウェアです。見聞きした内容がこのパソコンの外に出ることはありません。', 'set.close': '閉じる',
-  'pick.title': 'セリフが出る場所をドラッグして囲んでください', 'pick.note': '話し手の名前も枠に入れてください。Escで取り消し。',
+  'pick.title': 'セリフが出る場所をドラッグして囲んでください', 'pick.note': '話し手の名前も枠に入れてください。Escで取り消し。', 'pick.other': 'この文字は枠を描いたウィンドウとは別のウィンドウにあるので、翻訳していません。翻訳するには、ここで枠を描き直してください。',
   'error.capture': '画面を読み取れませんでした：{message}', 'error.reader': '文字と音声を読み取る部分が何度も停止しました。プログラムを起動し直してください。', 'error.close': '閉じる', 'keys.hint': 'ゲームはボーダーレスかウィンドウモードがおすすめです。',
 };

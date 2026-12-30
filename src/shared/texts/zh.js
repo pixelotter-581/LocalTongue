@@ -14,6 +14,6 @@ export default {
   'set.title': '设置', 'set.looks': '外观', 'set.look': '译文', 'set.blend': '盖住原文，沿用游戏颜色', 'set.plate': '盖住原文，深色底', 'set.below': '显示在原文下方', 'set.textSize': '文字大小', 'set.subSize': '字幕大小', 'set.subBack': '字幕底色深浅', 'set.showOriginal': '在字幕上方显示原文',
   'set.keys': '按键', 'set.key.frame': '框选文字', 'set.key.screen': '翻译整个屏幕', 'set.key.voices': '开关人物语音', 'set.key.hide': '暂停并隐藏，或继续', 'set.key.press': '请按下按键……', 'set.key.taken': '这个按键被别的程序占用了。', 'set.key.none': '无',
   'set.engine': '引擎', 'set.threads': '处理器线程', 'set.threads.auto': '自动（{n}）', 'set.recordings': '录屏和直播里也显示译文', 'set.recordings.note': '这时译文会显示在框选位置的旁边，以免程序读到自己的译文。', 'set.ui': '本窗口的语言', 'set.models': '已下载的模型', 'set.delete': '删除（{size}）', 'set.delete.sure': '再点一次就会删除', 'set.folder': '打开数据文件夹', 'set.about': '关于', 'set.about.text': 'LocalTongue {version}。自由软件，采用 GPL-3.0 许可。你看到和听到的内容都不会离开这台电脑。', 'set.close': '关闭',
-  'pick.title': '拖动鼠标，框住对白出现的位置', 'pick.note': '请把说话人的名字也框进去。按 Esc 取消。',
+  'pick.title': '拖动鼠标，框住对白出现的位置', 'pick.note': '请把说话人的名字也框进去。按 Esc 取消。', 'pick.other': '这段文字在另一个窗口里，不在您框选的那个窗口，因此没有翻译。如需翻译，请在这里重新框选。',
   'error.capture': '无法读取屏幕：{message}', 'error.reader': '读取文字和声音的部分多次意外停止，请重新打开程序。', 'error.close': '关闭', 'keys.hint': '建议把游戏设为无边框窗口或窗口模式。',
 };

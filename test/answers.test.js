@@ -158,6 +158,12 @@ test('a pointer close to the text is found as a part of its row', () => {
   const rest = { ...list[1], x: found.x, w: list[1].x + list[1].w - found.x }, all = [list[0], rest, list[2]];
   assert.ok(alone(image, rest, all));
   assert.deepEqual(shown(answers(all, { image, pointer: rest })), ['Stay here', 'Go home', 'Wait']);
+  // A row that opens with a bracket seems to begin further to the right, so the others are not looked at for a pointer.
+  const quoted = board(['「知ってるか？', '北の森に', '魔女が出るらしいぞ」']);
+  quoted.sign('triangle', 1);
+  assert.equal(earlyRows(quoted.image, quoted.list).length, 1);
+  for (const r of [quoted.list[1], quoted.list[2]]) r.x -= 15;
+  assert.deepEqual(earlyRows(quoted.image, [quoted.list[0], { ...quoted.list[1], x: quoted.list[2].x }, quoted.list[2]]), []);
   // An opening quotation mark that hangs out to the left stands high in the row.
   const speech = board(['I have never been there.', 'It is too far.']);
   speech.sign('quote', 0);
@@ -283,6 +289,19 @@ test('a whole answer may end like a sentence that goes on', () => {
   for (const [question, ...list] of lists) for (const look of [{ fg: YELLOW }, { bg: BLUE }]) for (const chosen of list.keys()) assert.deepEqual(shown(answers(rows(question, ...list.map((t, i) => (i === chosen ? [t, look] : t))), { reach: 700 })), [question, ...list], `${question} ${list[chosen]}`);
   // But these are sentences, though there was room left beside the first row.
   for (const [a, b, c] of [['You will find the', 'Golden Crown', 'in the old mill.'], ['Nobody but', 'Mara', 'knows the way.'], ['Bring mir', 'drei Heilkräuter', 'aus dem Wald.'], ['村の中央に', '古い井戸', 'があります。']]) assert.equal(answers(rows(a, [b, { fg: YELLOW }], c), { reach: 700 }), null, `${a} ${b} ${c}`);
+});
+
+test('a sentence below a question or a label is not cut into answers because one of its rows is coloured', () => {
+  const lists = [[['知ってるか？', '北の森に', '魔女が出るらしいぞ'], 1], [['え？', '竜の鱗を', '集めているの？'], 1], [['你听说了吗？', '村长的', '女儿不见了'], 1], [['그거 알아?', '북쪽 숲을', '조심해야 해'], 1], [['Where is it?', 'You have to speak with', 'Elder Rowan'], 2], [['Really?', 'You want to fight with', 'Captain Harkon?'], 2]];
+  for (const [texts, coloured] of lists) assert.equal(answers(rows(...texts.map((t, i) => (i === coloured ? [t, { fg: YELLOW }] : t))), { reach: 700 }), null, texts.join(' / '));
+});
+
+test('an answer of two rows stays in one piece, whatever its first row ends with', () => {
+  const lists = [['どうする？', ['昔この村に住んでいた老人に', 'ついてくわしく聞く'], ['村長の家へ行く'], ['何もしない']], ['你想怎么做？', ['我想和你一起去找村长的', '女儿'], ['我还有别的事情']], ['어떻게 하시겠습니까?', ['숲 속에 사는 마녀를', '찾아가 본다'], ['마을에 남는다']], ['What will you do?', ['Tell me more about the war with', 'Arkon'], ['Say nothing']], ['Was willst du tun?', ['Ich gehe lieber mit', 'Kapitän Harkon'], ['Nichts']]];
+  for (const [question, ...list] of lists) for (const chosen of list.keys()) {
+    const seen = shown(answers(rows(question, ...list.flatMap((a, k) => a.map((t) => (k === chosen ? [t, { fg: YELLOW }] : t)))), { reach: 900 }));
+    assert.deepEqual(seen?.map((t) => t.replaceAll(' ', '')), [question, ...list.map((a) => a.join(''))].map((t) => t.replaceAll(' ', '')), `${question} ${list[chosen].join(' / ')}`);
+  }
 });
 
 test('answers beside each other keep their order, though one reaches further down than the other', () => {

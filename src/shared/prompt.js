@@ -6,7 +6,8 @@
 import { LANGUAGES } from './languages.js';
 
 const zhPrompt = (target) => target === 'zh' || target === 'zh-TW';
-const colon = (target) => (zhPrompt(target) || target === 'ja' ? '：' : ': ');
+/** Between a name and what is said. */
+export const colon = (target) => (zhPrompt(target) || target === 'ja' ? '：' : ': ');
 
 /** Languages in which "You were right." depends on whether it is said to a man or to a woman, each with its word for "I". */
 export const GENDERED = new Map(Object.entries({ ru: 'Я', uk: 'Я', pl: 'Ja', cs: 'Já', es: 'Yo', pt: 'Eu', it: 'Io', fr: 'Moi', ar: 'أنا' }));

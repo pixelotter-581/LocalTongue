@@ -15,7 +15,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .patch.item[dir="rtl"]:not(.wraps) { justify-content: left; }
 /* All plates lie below all texts, so that rows close to each other do not cut into one another. */
 #stage { isolation: isolate; }
-.patch.item::before { content: ''; position: absolute; inset: var(--trim) 0; z-index: -1; border-radius: inherit; background: var(--plate); }
+.patch::before { content: ''; position: absolute; inset: var(--sides, 0); z-index: -1; border-radius: inherit; background: var(--plate); }
+.patch.item::before { inset: var(--trim) 0; }
 @keyframes appear { from { opacity: 0; } }
 
 /* Subtitles for voices: at most two lines each, never more than three at once. */

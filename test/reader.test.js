@@ -5,7 +5,7 @@ import { textColors } from '../src/shared/image.js';
 import { colorDistance } from '../src/shared/layout.js';
 
 const WHITE = { fg: [248, 250, 250], bg: [60, 75, 72], contrast: 180, spread: 22 };
-const row = (text, x, y, w, h = 37, conf = 0.999) => ({ text, x, y, w, h, conf, color: WHITE, size: 28 });
+const row = (text, x, y, w, h = 37, conf = 0.999) => ({ text, x, y, w, h, conf, color: WHITE, size: Math.round(0.76 * h) });
 /** A dark picture with n light strokes in it. */
 function picture(strokes, width = 400, height = 100) {
   const data = new Uint8ClampedArray(width * height * 4).fill(60);
@@ -75,7 +75,7 @@ test('a row that cannot be read makes the reader look for another script, but no
   const reader = new BoxReader({ async read(image, { recogniser }) { asked.push(recogniser); return { lines: [row('Huraldur', 34, 25, 120)], recogniser: 'main', strange }; } });
   for (let i = 0; i < 12; i++) await reader.read(picture(0));
   assert.deepEqual(asked.slice(0, 5), Array(5).fill('auto'));
-  assert.deepEqual(asked.slice(5), Array(7).fill('main'));
+  assert.deepEqual(asked.slice(5), ['main', 'main', 'main', 'main', 'main', 'main', 'auto', 'main']); // then only now and then
   strange = false;
   await reader.read(picture(0));
   strange = true;
@@ -84,11 +84,24 @@ test('a row that cannot be read makes the reader look for another script, but no
   assert.equal(asked.at(-1), 'auto');
 });
 
+test('the first line in another script is read in the same picture', async () => {
+  const lines = { main: ['Chapter One'], korean: ['어서 오세요, 우리 마을에.'] };
+  let text = 'main';
+  const reader = new BoxReader({ async read(image, { recogniser }) { const used = recogniser === 'auto' ? text : recogniser; return { lines: used === text ? lines[text].map((t) => row(t, 34, 25, 320)) : [], recogniser: used, strange: used !== text }; } });
+  assert.equal((await reader.read(picture(0))).text, 'Chapter One');
+  text = 'korean';
+  assert.equal((await reader.read(picture(0))).text, '어서 오세요, 우리 마을에.');
+  assert.equal(reader.settled, 'korean');
+  text = 'main';
+  assert.equal((await reader.read(picture(0))).text, 'Chapter One');
+});
+
 test('what stays while the lines change is not part of them, a line that is being typed out is', () => {
   const f = new Fixtures(), names = new Set(['Sylvie']), menu = row('Map Quests Party Notes', 445, 160, 320, 18), name = row('Sylvie', 238, 0, 100);
   const read = (...texts) => f.without([name, ...texts.map((t, i) => row(t, 265, 44 + i * 30, 500, 28)), menu], names).map((l) => l.text);
   for (const second of ['but', 'but today I', 'but today I just could not', 'but today I just could not concentrate on it.']) assert.equal(read("Professor Eileen's lectures are interesting,", second).length, 4);
-  read('Hi there! How was class?');
+  read('Hi there! How was class?'); // what stands below a question might be an answer
+  read('It was fine, I think.');
   assert.deepEqual(read('Sure! Let us go home.'), ['Sylvie', 'Sure! Let us go home.']);
   assert.deepEqual(read("Professor Eileen's lectures are interesting,", 'but today was different.'), ['Sylvie', "Professor Eileen's lectures are interesting,", 'but today was different.']);
   // Found in two pieces this time.
@@ -116,7 +129,7 @@ test('where other lines come and go, nothing is taken for a button', () => {
 });
 
 test('the same answers below several questions are no buttons, for they go away in between and come back together', () => {
-  const none = new Set(), rows = (texts) => texts.map((t, i) => row(t, i && /^(?:Trade|Refuse|Yes|No|Auto|Skip|Tell me more|W.*\?|Is it dangerous\?)$/.test(t) ? 94 : 54, 50 + i * 45, t.length * 16));
+  const none = new Set(), rows = (texts) => texts.map((t, i) => row(t, i && /^(?:Trade|Refuse|Yes|No|Auto|Skip|Tell me more|W.*\?|Is it dangerous\?)$/.test(t) ? 94 : 54, 50 + i * 45, t.length * 16, /^(?:Auto|Skip)$/.test(t) ? 20 : 28));
   const f = new Fixtures(), read = (...texts) => f.without(rows(texts), none).map((l) => l.text);
   const typed = (text, ...more) => { for (let n = 6; n < text.length; n += 6) read(text.slice(0, n)); return read(text, ...more); };
   typed('Welcome to my shop.', 'What can I do for you?');
@@ -158,10 +171,22 @@ test('answers beside each other, at the right edge, or of which the selected one
 test('answers that stay while the next question appears at once are no buttons', () => {
   const none = new Set(), list = ['Buy', 'Sell', 'Leave'], f = new Fixtures(), read = (g, text, ...more) => g.without([row(text, 54, 50, text.length * 13), ...more.map((t, i) => row(t, 100, 95 + 45 * i, t.length * 15))], none).map((l) => l.text);
   for (const question of ['Are you ready for this?', 'Is there anything else?', 'Shall I repair your old shield?', 'Do you like to travel by night?', 'Have you ever told a lie?', 'Would you rather stay at home?']) assert.deepEqual(read(f, question, ...list), [question, ...list]);
-  // But what stands below all other texts as well is one.
-  const g = new Fixtures();
-  for (const text of ['Where have you been?', 'I was looking for you.', 'Is it raining outside?', 'Let us go home now.', 'Nobody has seen her.', 'Who told you that?']) read(g, text, 'Wares', 'Rumours');
-  assert.deepEqual(read(g, 'Do you know the way?', 'Wares', 'Rumours'), ['Do you know the way?']);
+  // Whole sentences beside each other, and an answer that stands alone.
+  for (const list of [['I agree.', 'I refuse.'], ['Of course!', 'Never!'], ['Go on']]) {
+    const g = new Fixtures(), see = (text, ...more) => g.without([row(text, 54, 50, text.length * 13), ...more.map((t, i) => row(t, 100 + 320 * i, 125, t.length * 15))], none).map((l) => l.text);
+    for (const [question, reply] of [['Are you ready for this?', 'Then let us go.'], ['Shall I repair your old shield?', 'That was hard work.'], ['Do you like to travel by night?', 'I thought so.'], ['Have you ever told a lie?', 'We shall see.'], ['Would you rather stay at home?', 'As you like.']]) { see(question.slice(0, 9)); assert.deepEqual(see(question, ...list), [question, ...list]); see(reply); }
+  }
+  // What stands below all other texts as well is one if it is smaller than the text. As large as the text, it is what the player can ask about.
+  const talk = ['Where have you been?', 'I was looking for you.', 'Is it raining outside?', 'Let us go home now.', 'Nobody has seen her.', 'Who told you that?'];
+  for (const [size, left] of [[20, []], [28, ['Wares', 'Rumours']]]) for (const beside of [false, true]) {
+    const g = new Fixtures(), see = (text) => g.without([row(text, 54, 50, text.length * 13, 28), row('Wares', 100, 125, 75, size), row('Rumours', beside ? 300 : 100, beside ? 125 : 170, 105, size)], none).map((l) => l.text);
+    for (const text of talk) see(text);
+    assert.deepEqual(see('Do you know the way?'), ['Do you know the way?', ...left], `${size} ${beside}`);
+  }
+  // Nobody is asked anything by a speaker who is called "???".
+  const h = new Fixtures(), says = (text) => h.without([row('???', 54, 10, 40), row(text, 54, 50, text.length * 13), row('Next', 60, 95, 60)], new Set(['???'])).map((l) => l.text);
+  for (const text of ['Come closer, stranger.', 'I have something for you.', 'It is old, but it works.']) says(text);
+  assert.deepEqual(says('Take good care of it.'), ['???', 'Take good care of it.']);
 });
 
 test('dialogue that stands where a menu was is not taken for its buttons', () => {
@@ -286,4 +311,16 @@ test('an answer behind an arrow takes on its new colour, although its letters ar
   assert.ok(colorDistance(await fg(WHITE), WHITE) < 30);
   assert.ok(colorDistance(await fg(YELLOW), YELLOW) < 30, 'the new colour');
   assert.equal(again, 1);
+});
+
+test('whether a game centres its text shows by rows of different length, or by the lines before', async () => {
+  let lines = [];
+  const reader = new BoxReader({ async read() { return { lines, recogniser: 'main' }; } }), reads = async (...rows) => { lines = rows; return (await reader.read(picture(20, 1200, 190))).centred; };
+  assert.equal(await reads(row('The box.', 530, 80, 140)), true, 'short and in the middle');
+  assert.equal(await reads(row('It has to be. Nobody drags a dead', 320, 60, 560), row('man up a mountain in this weather.', 300, 104, 600)), true);
+  assert.equal(await reads(row('Look at the snow. Someone was here before us, and not long ago.', 90, 80, 1020)), true, 'as those before it');
+  // Another game, or another scene: from the left.
+  assert.equal(await reads(row('Then at least keep your voice down. If they', 60, 60, 800), row('find us here, all was for nothing.', 60, 104, 600)), false);
+  assert.equal(await reads(row('How many?', 60, 60, 200)), false);
+  assert.equal(await reads(row('I have not stayed behind anyone since I was twelve, not even once.', 60, 60, 1080)), false, 'as wide as the frame, but it begins where the others begin');
 });

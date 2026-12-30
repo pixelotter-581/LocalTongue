@@ -14,6 +14,6 @@ export default {
   'set.title': '設定', 'set.looks': '外觀', 'set.look': '譯文', 'set.blend': '蓋住原文，沿用遊戲顏色', 'set.plate': '蓋住原文，深色底', 'set.below': '顯示在原文下方', 'set.textSize': '文字大小', 'set.subSize': '字幕大小', 'set.subBack': '字幕底色深淺', 'set.showOriginal': '在字幕上方顯示原文',
   'set.keys': '按鍵', 'set.key.frame': '框選文字', 'set.key.screen': '翻譯整個畫面', 'set.key.voices': '開關人物語音', 'set.key.hide': '暫停並隱藏，或繼續', 'set.key.press': '請按下按鍵……', 'set.key.taken': '這個按鍵被別的程式佔用了。', 'set.key.none': '無',
   'set.engine': '引擎', 'set.threads': '處理器執行緒', 'set.threads.auto': '自動（{n}）', 'set.recordings': '錄影和直播裡也顯示譯文', 'set.recordings.note': '這時譯文會顯示在框選位置的旁邊，以免程式讀到自己的譯文。', 'set.ui': '本視窗的語言', 'set.models': '已下載的模型', 'set.delete': '刪除（{size}）', 'set.delete.sure': '再按一次就會刪除', 'set.folder': '開啟資料夾', 'set.about': '關於', 'set.about.text': 'LocalTongue {version}。自由軟體，採用 GPL-3.0 授權。你看到和聽到的內容都不會離開這台電腦。', 'set.close': '關閉',
-  'pick.title': '拖曳滑鼠，框住對白出現的位置', 'pick.note': '請把說話者的名字也框進去。按 Esc 取消。',
+  'pick.title': '拖曳滑鼠，框住對白出現的位置', 'pick.note': '請把說話者的名字也框進去。按 Esc 取消。', 'pick.other': '這段文字在另一個視窗裡，不在您框選的那個視窗，因此沒有翻譯。如需翻譯，請在這裡重新框選。',
   'error.capture': '無法讀取畫面：{message}', 'error.reader': '讀取文字和聲音的部分多次意外停止，請重新開啟程式。', 'error.close': '關閉', 'keys.hint': '建議把遊戲設為無邊框視窗或視窗模式。',
 };

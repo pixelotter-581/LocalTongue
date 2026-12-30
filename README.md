@@ -66,7 +66,7 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 | **Men and women** | “You were right” sounds different in Russian or Polish when a woman hears it. Of 20 such sentences in English 19 or 20 come out right once you have told the program who is a woman; before version 0.2 it was 15. Japanese, Korean and Chinese often leave out “I” and “you”: in nine test scenes, put into Polish and Russian, 248 of 249 verbs of the main character were right, and 124 of 146 in what others said to her or him |
 | **Context** | of 20 sentences that are easily misunderstood on their own, 17 come out right in Chinese if the program knows the lines before and who is speaking, 14 if it does not. Judged without knowing which was which |
 
-So far it has been tried with one commercial game, with an adventure game with voices in ScummVM, with the sample games of the visual novel engines Ren'Py and TyranoScript, with the test game of EasyRPG (RPG Maker 2000, pixel letters), and with the stand-in game in this repository. Reports on other games are welcome, best with a picture of the dialogue box.
+So far it has been tried with one commercial game, with an adventure game with voices in ScummVM, with the sample games of the visual novel engines Ren'Py and TyranoScript, with the test game of EasyRPG (RPG Maker 2000, pixel letters), and with the stand-in game in this repository; always on one display, scaled to 100 or 125 %. Reports on other games are welcome, best with a picture of the dialogue box.
 
 What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are caught only in part; people who talk at the same time end up in one subtitle; answers to choose from can be missed where only a similar colour marks the selected one. Games that run in *exclusive* full screen cover the translations; choose borderless.
 
@@ -108,7 +108,7 @@ npm start
 npm test
 ```
 
-`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 5,500 lines of plain JavaScript.
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 5,700 lines of plain JavaScript.
 
 ## Licence
 

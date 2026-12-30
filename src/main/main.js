@@ -7,9 +7,10 @@ import { alreadyIn, fromLocale, guessSource, LANGUAGES, script } from '../shared
 import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
+import { colon } from '../shared/prompt.js';
 import { Conversation } from './conversation.js';
-import { Front, numberOf } from './front.js';
-import { normalSpeed, windowAt } from './system.js';
+import { Front } from './front.js';
+import { normalSpeed, windowAt, windowFinder } from './system.js';
 import { inventedSpeech, soundsOnly, speakingTime } from '../shared/segmenter.js';
 import { Tongue } from '../shared/tongue.js';
 import { translate as t, UI_LANGUAGES } from '../shared/i18n.js';
@@ -142,7 +143,12 @@ async function onText(event) {
     timing('elsewhere', { text: event.text });
     if (current === me) dialogueOverlay.send('dialogue', null);
     // Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later.
-    while (current === me && from === 'elsewhere') { await pause(3000); from = await origin(event, true); if (from !== 'elsewhere') await pause(1000); }
+    while (current === me && from === 'elsewhere') {
+      await pause(3000);
+      from = await origin(event, true);
+      if (from !== 'elsewhere') await pause(1000);
+      else if (current === me && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
+    }
   }
   if (current !== me) return;
   // Whoever has just come back to the game may have left the text of the browser here. By then it is gone.
@@ -206,6 +212,16 @@ function steadied() {
     return [...last].sort((a, b) => a - b)[last.length >> 1];
   };
 }
+/** The scene behind the text has moved on. The new picture goes under the translation on display, or waits for the one that is still to come. */
+function onGround({ serial, patches }) {
+  const me = current;
+  if (me?.event.serial !== serial) return;
+  const { event } = me, { answers } = event;
+  if (answers) answers.forEach((a, i) => { a.patch = patches[i] ?? a.patch; }); else event.patch = patches[0] ?? event.patch;
+  if (!me.drawn || settings.get('style') !== 'blend' || settings.get('visibleInRecordings')) return;
+  const { place } = frame(event);
+  dialogueOverlay.refresh('ground', { id: answers ? `${me.id}.${me.turn}` : me.id, patches: (answers ? patches.filter((_, i) => me.out[i]) : patches).map((p) => p && { ...p, ...place(p) }) });
+}
 let usualSize = steadied(), usualName = steadied(); // begin afresh with every frame
 
 /** Where the framed area r and the window o around it are on the display, and how to get there from the picture: scale k, function place. */
@@ -228,8 +244,9 @@ async function drawAnswers(me) {
   if (settings.get('visibleInRecordings') || style === 'below') { me.drawn = true; await drawDialogue(me, list.filter((a) => !a.name).map((a) => a.text).join('\n'), list.find((a) => a.name)?.text); return; }
   await dialogueOverlay.place(o);
   if (current !== me || turn !== me.turn) return;
+  me.drawn = true;
   dialogueOverlay.send('answers', {
-    id: `${me.id}.${turn}`, still: turn > 0 || Boolean(me.before), width: r.x - o.x + r.width, style, size: settings.get('textSize'), lang,
+    id: `${me.id}.${turn}`, still: turn > 0 || Boolean(me.before), width: r.x - o.x + r.width, moving: me.event.moving, style, size: settings.get('textSize'), lang,
     blocks: list.map(({ patch, ...a }) => ({ ...a, ...place(a), patch: patch && { ...patch, ...place(patch) }, lineHeight: a.lineHeight * k, type: a.size * k, indent: (a.indent ?? 0) * k, roomLeft: a.roomLeft === null ? null : a.roomLeft * k, roomRight: a.roomRight === null ? null : a.roomRight * k })),
   });
 }
@@ -245,8 +262,10 @@ async function drawDialogue(me, text, name) {
   // The picture behind the text goes along once; the words that arrive after that need only the text.
   const patch = !me.drawn && event.patch ? { ...event.patch, ...place(event.patch) } : null;
   me.drawn = true;
+  // "Mara: Wait." has the name in the row itself, and so does the translation.
+  if (name && !event.nameBox && !event.answers) text = `${name}${colon(lang)}${text}`;
   dialogueOverlay.send('dialogue', {
-    id: me.id, still: Boolean(me.before), text, name, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
+    id: me.id, still: Boolean(me.before), text, name, centred: event.centred, moving: event.moving, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
     patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang,
   });
@@ -278,8 +297,8 @@ async function frameText() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()), before = current;
   clearDialogue();
   if (state.screen) closeScreen();
-  const windows = await openWindows() ?? [];
-  const w = pick(display);
+  // On which window the frame lies has to be known the moment it is drawn, before the player goes on to another one. So what can tell is made ready now.
+  const finder = windowFinder(), windows = await openWindows() ?? [], w = pick(display);
   const area = await new Promise((resolve) => {
     globalShortcut.register('Escape', () => resolve(null));
     picking.resolve = resolve;
@@ -288,24 +307,27 @@ async function frameText() {
   globalShortcut.unregister('Escape');
   picking = null;
   if (!w.isDestroyed()) w.destroy();
-  if (!area) { if (!current && state.watching) showAgain(before); return; } // as it was
-  front = new Front(windows[0]);
-  front.where(windows);
-  framed = { windows, at: performance.now() };
+  if (!area) { finder.stop(); if (!current && state.watching) showAgain(before); return; } // as it was
+  const d = display.bounds, asked = performance.now(), answer = finder.at(screen.dipToScreenPoint({ x: Math.round(d.x + (area.x + area.w / 2) * d.width), y: Math.round(d.y + (area.y + area.h / 2) * d.height) }));
+  // Until then the window in front of all others gives its name to the game. It may be a clock or a notification.
+  const guess = new Front(windows[0]);
+  front = guess;
   settings.set({ region: { displayId: display.id, ...area, game: front.name } });
   usualSize = steadied();
   usualName = steadied();
   openGame(front.name);
   setWatching(true);
-  // The one in front of all others may be a clock or a notification. Windows knows on which window the frame lies.
-  silent = undecided = 0;
+  silent = 0;
   standing = { key: null };
-  const here = front, d = display.bounds, under = await windowUnder({ x: d.x + (area.x + area.w / 2) * d.width, y: d.y + (area.y + area.h / 2) * d.height });
-  const game = windows.find((w) => numberOf(w) === under);
-  if (front !== here || !game) return;
-  framed = null;
-  itIs(game);
-  front.where(windows);
+  const game = titled(await answer), late = performance.now() - asked > 400;
+  finder.stop();
+  // Nobody changes windows in less time than that. A later answer counts only if the same window is still in front of all others.
+  const certain = game && (!late || (windows.length > 0 && (await openWindows())?.[0]?.id === windows[0].id));
+  timing('framed', { certain: Boolean(certain), ms: Math.round(performance.now() - asked) });
+  if (!certain || front !== guess) return;
+  front = new Front(game, true);
+  settings.set({ region: { ...settings.get('region'), game: game.name, sure: true } });
+  openGame(game.name);
 }
 
 function setWatching(on) {
@@ -331,25 +353,25 @@ async function openWindows() {
   const began = performance.now();
   const all = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).catch(() => null);
   timing('windows', { n: all?.length, ms: Math.round(performance.now() - began) });
-  return all && all.map((s) => ({ id: s.id, name: s.name.replace(/\s+/g, ' ').trim().slice(0, 80) })).filter(({ name }) => name && !NO_GAME.test(name));
+  return all?.map(titled).filter(Boolean);
+}
+/** A window under the title it goes by here; null if it has none or cannot be a game. */
+function titled(window) {
+  const name = window?.name.replace(/\s+/g, ' ').trim().slice(0, 80);
+  return name && !NO_GAME.test(name) ? { id: window.id, name } : null;
 }
 
-let front = new Front(), framed = null, lookedAt = 0, standing = { key: null }, silent = 0, undecided = 0;
+let front = new Front(), lookedAt = 0, standing = { key: null }, silent = 0;
 
-/** Another window than the one that was in front has turned out to be the game. */
-function itIs(game) {
-  if (state.game && state.game === front.name && game.id !== front.id) { front.is(game); renameGame(game.name); }
-}
-
-/** The number of the window at this place, null if Windows does not say. silent: how often in a row it has not. Where PowerShell is forbidden it never does, and nobody has to wait for it. */
+/** The window at this place, null if Windows does not say. silent: how often in a row it has not. Where PowerShell is forbidden it never does, and nobody has to wait for it. */
 async function windowUnder({ x, y }) {
   const began = performance.now(), under = await windowAt(screen.dipToScreenPoint({ x: Math.round(x), y: Math.round(y) }));
   silent = under ? 0 : silent + 1;
-  timing('under', { under, ms: Math.round(performance.now() - began) });
-  return under;
+  timing('under', { under: under?.id, ms: Math.round(performance.now() - began) });
+  return titled(under);
 }
 
-/** The number of the window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
+/** The window on which this text stands. The answer holds for a while if the same windows are in front of the game. */
 function windowOf(event, windows, again) {
   const at = windows.findIndex((w) => w.id === front.id), key = windows.slice(0, at < 0 ? 3 : at).map((w) => w.id).join();
   if (key !== standing.key || (!again && performance.now() - standing.at > 10_000)) {
@@ -370,6 +392,7 @@ async function windowsAndGame() {
 
 /** Does this text belong to the game, or to another window that lies over it? Windows is asked only if it looks different from the game's. */
 async function origin(event, again = false) {
+  if (!front.sure) return 'unsure'; // which window is the game is not known, and nobody has to wait for that
   const since = performance.now() - lookedAt;
   if (front.usual(event)) {
     // Now and then all the same, to know which windows are behind the game.
@@ -382,41 +405,14 @@ async function origin(event, again = false) {
     return 'unsure';
   }
   lookedAt = performance.now();
-  const drawn = framed, windows = await windowsAndGame(), where = front.where(windows);
-  if (!windows || front.id === null) return where;
-  const under = async () => { const id = await windowOf(event, windows, again); return { id, maybe: drawn !== null && drawn === framed && maybeGame(id, windows) }; };
-  // What is in front of all others need not be the game: if that is not certain yet, Windows is asked, but the text does not wait for it.
-  if (where === 'game') { if (drawn) under(); return where; }
-  const { id, maybe } = await under();
-  return maybe ? 'unsure' : front.where(windows, id);
+  const windows = await windowsAndGame(), where = front.where(windows);
+  return where === 'game' || !windows || front.id === null ? where : front.where(windows, await windowOf(event, windows, again));
 }
-
-/** Windows had no answer when the frame was drawn, and now says on which window the text stands. That settles which one is the game, or else this one may be it. */
-function maybeGame(under, windows) {
-  const here = windows.find((w) => numberOf(w) === under), before = framed.windows.findIndex((w) => w.id === here?.id), place = (w) => windows.findIndex((o) => o.id === w.id);
-  if (before < 0) return false; // no answer, or a window that has been opened since
-  // What was in front of it has gone, such as a notification, or is still there without covering the frame, such as a clock.
-  if (!framed.windows.slice(0, before).some((w) => place(w) > place(here))) { framed = null; itIs(here); return false; }
-  // It has come to the front since. That may be the browser, but also the game. As long as no text of the game is known, nothing is held back, and soon nobody asks any more.
-  if (front.looks.length) return false;
-  if (place(front) < 0) itIs(here);
-  if (++undecided > 3) silent = 2;
-  return true;
-}
-
-/** The first of the windows that were open when the frame was drawn. A notification may have been in front of the game; it is soon gone, the game is not. */
-const stillOpen = (windows) => framed.windows.find((w) => windows.some((o) => o.id === w.id));
 
 async function lookAround() {
   lookedAt = performance.now();
   const windows = await windowsAndGame();
-  if (!windows) return;
-  if (framed && !undecided && lookedAt - framed.at > 12_000) {
-    const game = stillOpen(windows);
-    framed = null;
-    if (game) itIs(game);
-  }
-  front.where(windows);
+  if (windows) front.where(windows);
 }
 
 function openGame(name) {
@@ -426,18 +422,6 @@ function openGame(name) {
   told = '';
   tongue = new Tongue(); // it may speak another language
   loadNames();
-}
-
-/** The first guess was wrong: move what has been learned so far to the right game. */
-function renameGame(name) {
-  const learned = translator.names, games = { ...settings.get('games') };
-  const known = games[name]?.names?.[target()] ?? {};
-  delete games[state.game];
-  settings.set({ games, region: { ...settings.get('region'), game: name } });
-  update({ game: name });
-  translator.names = new Map([...Object.entries(known), ...learned]);
-  saveGame();
-  sendNames();
 }
 
 function loadNames() {
@@ -775,6 +759,7 @@ const CALLS = {
   'picker-text': () => ({ title: say('pick.title'), note: say('pick.note') }),
   picked: (area) => { picking?.resolve(area && [area.x, area.y, area.w, area.h].every((n) => n >= 0 && n <= 1) ? area : null); },
   text: (event) => onText(event),
+  ground: (event) => onGround(event),
   'overlay-empty'(count) { for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.emptied(this.sender, count); },
   /** Without a message: it works again. */
   'capture-failed': (message) => update({ error: message ? say('error.capture', { message }) : '' }),
@@ -811,7 +796,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => callback(contents === capture?.webContents && ['media', 'display-capture'].includes(permission)));
 
   translator.setTarget(target());
-  front = new Front({ name: settings.get('region')?.game });
+  front = new Front({ name: settings.get('region')?.game }, Boolean(settings.get('region')?.sure));
   openGame(front.name); // the frame of the last time is still there, and so are the names
   for (const id of Object.keys(MODELS)) state.models[id] = (await store.missing(id)).length === 0;
 

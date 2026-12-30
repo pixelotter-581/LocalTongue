@@ -153,3 +153,41 @@ test('two thin letters that have gone are not taken for still being there', () =
   assert.equal(stillThere(text, picture([]), box), false);
   assert.equal(stillThere(text, picture([[4, 14, 33], [28, 14, 33]]), box), false);
 });
+
+/** Strokes in place of letters, 4 wide with 6 between them, in front of one colour: what(k, y) tells the colour of each point, or nothing for the ground; k runs from -2 to 7. */
+function strokes(ground, what, width = 420, height = 60) {
+  const data = new Uint8ClampedArray(width * height * 4), dot = (x, y, c) => data.set([...c, 255], (y * width + x) * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) dot(x, y, ground);
+  for (let s = 0; s < 35; s++) for (let y = 14; y < 46; y++) for (let k = -2; k < 8; k++) { const c = what(k, y - 16); if (c) dot(20 + s * 10 + k, y, c); }
+  return { data, width, height };
+}
+const letter = (k, y) => k >= 0 && k < 4 && y >= 0 && y < 28, box = { x: 16, y: 12, w: 354, h: 36 };
+
+test('white letters with a dark edge are white, however much the edge stands out from a bright scene', () => {
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0], edged = (inner, outer) => (k, y) => (letter(k, y) ? inner : k < 6 && y >= -2 && y < 30 ? outer : null);
+  for (const ground of [[150, 155, 160], [215, 130, 85], [40, 60, 90]]) {
+    const c = textColors(strokes(ground, edged(WHITE, BLACK)), box);
+    assert.deepEqual([c.fg, c.edge], [WHITE, BLACK], `in front of ${ground}`);
+    assert.ok(c.contrast > 25);
+  }
+  const yellow = textColors(strokes([205, 130, 90], edged([255, 210, 110], BLACK)), box);
+  assert.deepEqual([yellow.fg, yellow.edge], [[255, 210, 110], BLACK]);
+  const black = textColors(strokes([120, 90, 60], edged(BLACK, WHITE)), box);
+  assert.deepEqual([black.fg, black.edge], [BLACK, WHITE], 'and black letters with a white edge are black');
+});
+
+test('a shadow falls to the right of the letters and is not taken for them', () => {
+  const WHITE = [255, 255, 255], BLACK = [0, 0, 0], shadowed = (k, y) => (letter(k, y) ? WHITE : letter(k - 2, y - 2) ? BLACK : null);
+  for (const ground of [[219, 151, 87], [60, 80, 60]]) assert.deepEqual([textColors(strokes(ground, shadowed), box).fg, textColors(strokes(ground, shadowed), box).edge], [WHITE, BLACK], `in front of ${ground}`);
+});
+
+test('letters without an edge keep their colour, on one ground, on a bar and in front of stripes', () => {
+  const plain = (c) => (k, y) => (letter(k, y) ? c : null);
+  const dark = textColors(strokes([230, 225, 210], plain([40, 30, 30])), box);
+  assert.deepEqual([dark.fg, dark.edge], [[40, 30, 30], undefined]);
+  const bar = textColors(strokes([20, 20, 40], (k, y) => (letter(k, y) ? [255, 255, 255] : [170, 40, 40])), box); // a bar that hardly reaches beyond the text
+  assert.deepEqual([bar.fg, bar.edge], [[255, 255, 255], undefined]);
+  const stripes = strokes([90, 80, 70], plain([255, 255, 255]));
+  for (let i = 0, x = 0; i < stripes.data.length; i += 4, x = (x + 1) % stripes.width) if (stripes.data[i] === 90 && (x >> 5) % 3 === 0) stripes.data.set([30, 90, 160, 255], i);
+  assert.deepEqual([textColors(stripes, box).fg, textColors(stripes, box).edge], [[255, 255, 255], undefined]);
+});

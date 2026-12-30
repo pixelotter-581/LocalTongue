@@ -4,7 +4,7 @@
 // one the game's arrow points at. But dialogue is broken into rows by hand as well, so short rows alone prove nothing.
 // Something has to show that there is a choice: the rows are numbered; an arrow or a small picture stands in front of one
 // of them; one has another colour or a bar behind it; or the same rows were there a moment ago, and another one stood out.
-import { colorDistance, firstWord, goesOn, isCjk, joinText, mergeRows, present, SENTENCE, similarity, splitSpeaker, withoutSigns } from './layout.js';
+import { colorDistance, firstWord, goesOn, isCjk, joinText, mergeRows, PARTICLE, present, SENTENCE, similarity, splitSpeaker, withoutSigns } from './layout.js';
 import { share } from './image.js';
 import { isMenuWord } from './menu.js';
 
@@ -30,8 +30,16 @@ const bare = (r) => r.text.replace(ARROW, '').replace(NUMBER, '');
 const letters = (r) => r.text.replace(/[^\p{L}\p{N}]/gu, '');
 const said = (rows) => rows.map(letters).join('|');
 
+const length = (r) => [...bare(r)].length, cjk = (r) => isCjk(bare(r).match(/\p{L}/u)?.[0] ?? '');
+const brisk = (r) => length(r) < (cjk(r) || /\p{Script=Hangul}/u.test(r.text) ? 8 : 24);
+const NAME = /^(?:\p{Lu}[\p{L}\p{M}'’-]+[\s.!?]*){2,3}$/u;
+/**
+ * Does row a end like a sentence that goes on in row b? list: each row could be a whole answer, so a short one may end with a particle or a small word.
+ * But not a long one, nor "I came to speak with" above "Elder Rowan".
+ */
+const leads = (a, b, list) => goesOn(a.text, list && brisk(a) && !(NAME.test(bare(b)) && /\s\p{Ll}/u.test(bare(a))));
 /** Do the words show that the sentence goes on from row a to row b, however much room was left? "Only the brave / Captain Harkon / can help you now." end: how the text ends; list: as in flows() */
-const continues = (a, b, end, list) => goesOn(a.text, list) || (!SENTENCE.test(a.text) && UPPER.test(bare(a)) && /^\p{Ll}/u.test(bare(b)) && SENTENCE.test(end));
+const continues = (a, b, end, list) => leads(a, b, list) || (!SENTENCE.test(a.text) && UPPER.test(bare(a)) && /^\p{Ll}/u.test(bare(b)) && SENTENCE.test(end));
 
 /**
  * Could these rows be answers as they stand, each complete by itself? Then "是的", "北へ" and "Komm mit" do not show that a sentence goes on.
@@ -39,7 +47,15 @@ const continues = (a, b, end, list) => goesOn(a.text, list) || (!SENTENCE.test(a
  */
 function complete(rows) {
   const asked = rows.findIndex((r, i) => i < rows.length - 1 && ASKS.test(r.text)), below = rows.slice(asked + 1), stops = below.filter((r) => /[.!…。！]["'”’»」』)\]]*$/u.test(r.text)).length, small = below.filter((r) => /^\p{Ll}/u.test(bare(r))).length;
-  return below.length > 1 && (asked >= 0 || below.every((r) => isCjk(bare(r)[0] ?? '') && [...bare(r)].length < 5)) && [0, below.length].includes(small) && [0, below.length].includes(stops);
+  return below.length > 1 && (asked >= 0 || below.every((r) => cjk(r) && length(r) < 5)) && [0, below.length].includes(small) && [0, below.length].includes(stops);
+}
+
+/** "是的", "没有的": a whole answer, not a word in front of a noun. */
+const SO = /^\P{L}*[不没当]?(?:是|好|对|有|会|行|真|能|要|可以|没有|当然|愿意)的$/u;
+/** Rows broken by hand at the end of a phrase: "你听说了吗？ / 村长的 / 女儿不见了". One ends with a particle, the last one does not, and they are not all as short as "北へ". */
+function phrases(rows) {
+  const below = rows.slice(rows.findIndex((r, i) => i < rows.length - 1 && ASKS.test(r.text)) + 1), open = below.map((r) => PARTICLE.test(r.text) && !SO.test(bare(r)));
+  return open.includes(true) && !open.at(-1) && !below.every((r) => cjk(r) && length(r) < 5);
 }
 
 /**
@@ -49,7 +65,7 @@ function complete(rows) {
 function flows(last, r, edge, list, small, sure) {
   const h = Math.min(last.h, r.h), gap = r.y - last.y - last.h;
   if (level(last, r) || gap > 1.1 * h || gap < -0.5 * h) return false;
-  if (goesOn(last.text, list)) return true;
+  if (leads(last, r, list)) return true;
   if (SENTENCE.test(last.text)) return false;
   const free = edge - last.x - last.w, need = firstWord(r);
   if (LOWER.test(r.text) && !small) return free < 2.5 * need + 2 * h;
@@ -85,12 +101,13 @@ function columns({ data, width, height }, { y, h, color: { bg } }, x0, x1) {
 /**
  * A pointer that stands close to the text is found as a part of its row. That row then begins further to the left than the one above or below it, and
  * just before the place where those begin there is a gap in the picture. Returns such rows, each with the place x where its text may really begin.
+ * A bracket such as 「 stands in the right half of its place, so a row that opens with one says nothing about where the others begin.
  */
 export function earlyRows(image, lines) {
   const first = lines.filter((l) => l.color?.bg && !lines.some((o) => o !== l && level(o, l) && o.x < l.x)), found = [];
   const start = (l) => { const x0 = Math.max(0, Math.round(l.x - 0.3 * l.h)), at = columns(image, l, x0, Math.min(image.width, Math.round(l.x + 0.6 * l.h))).n.findIndex((v) => v > 0); return at < 0 ? l.x : x0 + at; };
   for (const row of first) {
-    const { h } = row, edges = first.filter((o) => o !== row && Math.abs(middle(o) - middle(row)) < 2.2 * h && o.x > row.x + 0.2 * h && o.x < row.x + 2 * h).map(start);
+    const { h } = row, edges = first.filter((o) => o !== row && !/^[「『（〈《【〔［]/u.test(o.text) && Math.abs(middle(o) - middle(row)) < 2.2 * h && o.x > row.x + 0.2 * h && o.x < row.x + 2 * h).map(start);
     if (!edges.length) continue;
     const x0 = Math.max(0, Math.round(row.x - 0.35 * h)), { n, at } = columns(image, row, x0, Math.min(image.width, Math.round(Math.max(...edges) + 0.3 * h))), gap = Math.max(2, Math.round(0.06 * h));
     let best = null;
@@ -241,7 +258,7 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
   const edge = Math.max(0.6 * width, reach, ...rows.map((r) => r.x + r.w)), end = (r) => r.x + r.w, low = rows.every((r) => LOWER.test(bare(r))), whole = complete(rows);
   // The longest row alone does not show how far the text may reach. If nothing else has come about as far, what begins like an entry below it is one: with a capital letter, or small like all the others.
   const alone = (a, b) => end(a) - Math.max(reach, ...rows.filter((o) => o !== a).map(end)) > 1.2 * firstWord(b) + 0.3 * a.h;
-  const goes = (a, b, ...more) => flows(a, b, edge, whole, ...more) && (goesOn(a.text, whole) || !(low || UPPER.test(b.text)) || !alone(a, b));
+  const goes = (a, b, small, sure, list = whole) => flows(a, b, edge, list, small, sure) && (leads(a, b, list) || !(low || UPPER.test(b.text)) || !alone(a, b));
   const prose = rows.some((r, i) => i && (SENTENCE.test(r.text) || (/[,;，、]/.test(r.text) && [...r.text].length > (isCjk(r.text[0]) ? 14 : 40)) || (i > 1 && goes(rows[i - 1], r, low))));
   // "◆ Mara" above what she says: the sign belongs to the name.
   const ornament = (r) => r === rows[0] && prose && brief(bare(r)) && !isMenuWord(bare(r));
@@ -273,8 +290,8 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
       const at = texts.indexOf(other[0]), prev = texts[at - 1], next = texts[at + other.length], end = texts.at(-1).text;
       // Where the colour covers a row from the first letter to the last, one clear end is enough: then the text has only happened to come that far on the other side.
       // Unless its words go on there: a selected answer has its colour from beginning to end.
-      const small = texts.every((r) => LOWER.test(bare(r))), runs = [prev && goes(prev, other[0], small), next && goes(other.at(-1), next, small)].filter((v) => v !== undefined);
-      const inside = (prev && continues(prev, other[0], end, whole)) || (next && continues(other.at(-1), next, end, whole)) || (other.every((r) => throughout(image, r)) ? runs.every(Boolean) : runs.some(Boolean));
+      const small = texts.every((r) => LOWER.test(bare(r))), list = whole && !phrases(rows), runs = [prev && goes(prev, other[0], small, false, list), next && goes(other.at(-1), next, small, false, list)].filter((v) => v !== undefined);
+      const inside = (prev && continues(prev, other[0], end, list)) || (next && continues(other.at(-1), next, end, list)) || (other.every((r) => throughout(image, r)) ? runs.every(Boolean) : runs.some(Boolean));
       // Mara: "I need your help. Find the crown." Somebody speaks, and one sentence is coloured: that is no choice either.
       const hint = named && texts.length < 3 && texts.some((r) => SENTENCE.test(r.text)) && texts.every((r) => !r.color?.tight);
       if (!inside && !hint && !ornament(other[0])) sure = [selected = other[0], next].filter(Boolean), coloured = other;

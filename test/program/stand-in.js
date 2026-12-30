@@ -12,7 +12,7 @@ registerHooks({ resolve: (name, context, next) => (MADE_UP.includes(name) || (na
 
 const fresh = () => ({
   windows: [], listTime: 1, lists: 0, // the open windows, the one in front first; how long Windows takes to list them; how often it has done so
-  under: () => null, questions: 0, // the number of the window under the text, if Windows says so; how often it was asked
+  under: () => null, questions: 0, answerTime: 1, // the window under the text, if Windows says so; how often it was asked, and how long it takes to answer
   translate: (text) => text.replace(/[\p{L}\p{N}]+/gu, '<$&>'), requests: [], // what the engine makes of a text, and which texts it was given
   spoken: [], told: [], // what is said in the next pieces of sound; which language the speech model was told each time
   sent: [], handlers: new Map(), keys: new Map(), worker: null,
@@ -59,7 +59,8 @@ export const net = {}, shell = {}, clipboard = {};
 // ---------------------------------------------------------------- Windows, the models, the engine
 
 export const normalSpeed = async () => true;
-export async function windowAt(point) { world.questions++; await wait(1); return world.under(point); }
+export async function windowAt(point) { world.questions++; await wait(world.answerTime); return world.under(point); }
+export const windowFinder = () => ({ at: windowAt, stop() {} });
 
 export { MODELS };
 export class ModelStore { async missing() { return []; } path(file) { return file.name ?? String(file); } }
@@ -87,7 +88,7 @@ export async function start(settings = {}, windows = []) {
   Object.assign(world, fresh(), { windows });
   const home = mkdtempSync(path.join(os.tmpdir(), 'localtongue-test-'));
   homes.push(home);
-  writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ target: 'de', region: { displayId: 1, x: 0.1, y: 0.7, w: 0.8, h: 0.25, game: 'My Game' }, ...settings }));
+  writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ target: 'de', region: { displayId: 1, x: 0.1, y: 0.7, w: 0.8, h: 0.25, game: 'My Game', sure: true }, ...settings }));
   process.env.LOCALTONGUE_HOME = home;
   await import(`../../src/main/main.js?${homes.length}`);
   if (!await until(() => state()?.engine === 'ready' && state().ready)) throw new Error('the program did not start');
@@ -109,6 +110,13 @@ export const choice = (question, answers, selected) => {
   const list = [...(question ? [question] : []), ...answers], from = list.length - answers.length;
   return appears(list.join('\n'), { looks: [], answers: list.map((text, i) => ({ x: 20, y: 20 + i * 40, w: text.length * 12, h: 30, text, lineHeight: 30, size: 24, lines: 1, color: colour(i === from + selected ? YELLOW : WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: false, said: i < from })) });
 };
+/** The player presses Alt+1 and draws the frame. */
+export async function frames() {
+  world.keys.get('Alt+1')();
+  if (!await until(() => world.keys.has('Escape'))) throw new Error('nothing to draw on');
+  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+  if (!await until(() => state().watching)) throw new Error('the frame is not watched');
+}
 export const vanishes = () => call('text', { type: 'clear' });
 /** What stands in the frame now: the translation, the list of translated answers, or null. */
 export function shown() {

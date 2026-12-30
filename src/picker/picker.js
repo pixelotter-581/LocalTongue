@@ -1,4 +1,4 @@
-// Lets the player frame the dialogue box with the mouse. The game keeps the keyboard.
+// Lets the player frame the dialogue box with the mouse.
 const hint = document.getElementById('hint'), frame = document.getElementById('frame');
 let from = null;
 

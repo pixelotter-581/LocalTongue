@@ -11,14 +11,21 @@ export function contrast(a, b) {
 /**
  * Colours for the patch: the game's own if they are even and readable, otherwise a dark plate.
  * @param {boolean} [bare]  the game's own picture lies behind the text, so no plate is needed
+ * @param {boolean} [moving]  that picture changes all the time
  */
-export function colours(color, style, bare = false) {
+export function colours(color, style, bare = false, moving = false) {
   if (style === 'plate' || !color || (color.spread > EVEN && !bare)) return { bg: [14, 15, 20], fg: [255, 255, 255], alpha: 0.95, plate: true };
-  let { fg } = color;
-  if (contrast(fg, color.bg) < 3.2) fg = contrast([255, 255, 255], color.bg) > contrast([18, 18, 22], color.bg) ? [255, 255, 255] : [18, 18, 22];
-  // A soft edge in the opposite tone keeps the letters apart from an uneven picture.
-  const edge = !bare || color.spread < 4 ? '' : contrast(fg, [0, 0, 0]) > 4.5 ? '0 0 .08em #000a, 0 .03em .22em #000b' : '0 0 .08em #fffa, 0 0 .22em #fffb';
-  return { bg: color.bg, fg, alpha: bare ? 0 : 1, plate: false, edge };
+  const { bg, spread } = color, apart = contrast(color.fg, bg);
+  // In front of a picture the letters keep their colour, for the ground may be another a moment later. An edge sets them off, as in the game: a firm one where it draws one, or where the ground is as bright as they are.
+  if (bare && (color.edge || moving || spread >= 4)) return { bg, fg: color.fg, alpha: 0, plate: false, edge: edge(color, Boolean(color.edge) || moving || spread > EVEN || apart < 4.5) };
+  const fg = apart >= 3.2 ? color.fg : contrast([255, 255, 255], bg) > contrast([18, 18, 22], bg) ? [255, 255, 255] : [18, 18, 22];
+  return { bg, fg, alpha: bare ? 0 : 1, plate: false, edge: '' };
+}
+
+/** A soft or a firm edge around the letters: in the game's own colour, otherwise dark around light ones and light around dark ones. */
+export function edge({ fg, edge: own }, firm = true) {
+  const c = own ?? (contrast(fg, [0, 0, 0]) > 4.5 ? [0, 0, 0] : [255, 255, 255]), of = (alpha) => `rgba(${c},${alpha})`;
+  return firm ? `0 0 .06em ${of(1)}, 0 0 .06em ${of(1)}, 0 0 .12em ${of(1)}, 0 .03em .3em ${of(0.75)}` : `0 0 .08em ${of(0.65)}, 0 .03em .22em ${of(0.7)}`;
 }
 
 /** Largest font size between min and start at which measure(size) still fits into the height. */
