@@ -189,6 +189,20 @@ test('answers that stay while the next question appears at once are no buttons',
   assert.deepEqual(says('Take good care of it.'), ['???', 'Take good care of it.']);
 });
 
+test('a small label apart from the answers is soon known, even if nothing but questions is asked', () => {
+  const none = new Set(), asked = [['Do you know the way?', 'Fight', 'Run away'], ['Is there anything else?', 'Buy', 'Sell', 'Leave'], ['Shall we go together?', 'Accept', 'Decline'], ['Are you ready for this?', 'Buy', 'Sell', 'Leave'], ['Do you like to travel by night?', 'Accept', 'Decline']];
+  const last = (small, lists = asked) => {
+    const f = new Fixtures(); let left;
+    for (const [text, ...answers] of lists) left = f.without([row(text, 60, 24, text.length * 13), ...answers.map((t, i) => row(t, 90, 70 + 42 * i, t.length * 13)), small], none).map((l) => l.text);
+    return left.includes(small.text);
+  };
+  assert.equal(last(row('Old Harbour', 600, 230, 95, 24)), false);
+  // Below the others, as large as they are, or beside a single one, it may well be an answer.
+  assert.equal(last(row('Never mind', 100, 200, 90, 24)), true);
+  assert.equal(last(row('Never mind', 600, 230, 130)), true);
+  assert.equal(last(row('Never mind', 600, 230, 90, 24), asked.map(([text, first]) => [text, first])), true);
+});
+
 test('dialogue that stands where a menu was is not taken for its buttons', () => {
   const f = new Fixtures(), none = new Set(), read = (...rows) => f.without(rows.map((r) => (Array.isArray(r) ? r : [r, 54])).map(([t, x], i) => row(t, x, 24 + 46 * i, t.length * 14)), none).map((l) => l.text), menu = [['Buy something', 54], ['Sell something', 54], ['Leave the shop', 54]];
   read('Welcome to my shop.', 'What can I do for you?');

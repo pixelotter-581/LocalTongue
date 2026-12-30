@@ -122,12 +122,14 @@ export class Fixtures {
   }
 
   /**
-   * Could this be an answer? It stands below a question, for many games show the next question in the same moment, above the same answers. Or it is one of
-   * several entries below a text, all as large as the text itself: buttons are smaller. seen: the rows that count, with what stands beside them now
+   * Could this be an answer? It stands below a question, for many games show the next question in the same moment, above the same answers. But a small label
+   * apart from the answers, like the name of the place in a corner, is none. Or it is one of several entries below a text, all as large as the text itself:
+   * buttons are smaller. seen: the rows that count, with what stands beside them now
    */
   #answers(l, lines, speakers, seen) {
     const above = lines.filter((r) => r.y < l.y - 0.5 * l.h && !speakers.has(r.text)), type = (r) => r.size || 0.76 * r.h, large = (r) => type(r) > 0.85 * Math.max(...above.map(type));
-    if (above.some((r) => ASKS.test(r.text))) return true;
+    const asks = above.filter((r) => ASKS.test(r.text)), end = Math.max(...asks.map((r) => r.y + r.h)), larger = lines.filter((r) => r.y + r.h / 2 > end && type(l) < 0.85 * type(r));
+    if (asks.length) return larger.length < 2 || larger.some((r) => Fixtures.#company(r, l));
     // The last row of the text is no company. What belongs to the entries has stood there with another text as well.
     const stays = ({ known, rest }) => known?.beside.some((t) => Fixtures.#other(t, rest)), near = (r) => (Fixtures.#level(r, l) ? !isButtons(r.text) : Fixtures.#company(r, l));
     return above.length > 0 && large(l) && seen.some((s) => s.l !== l && above.some((r) => r !== s.l && r.y < s.l.y - 0.5 * s.l.h) && large(s.l) && Math.abs(s.l.h - l.h) < 0.25 * l.h && near(s.l) && stays(s));
