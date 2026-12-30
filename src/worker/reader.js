@@ -2,7 +2,7 @@
 // the rows of text usually stand, and who has spoken. Used by the program and by scripts/replay.mjs alike.
 import { aims, alone, answers, earlyRows, loneSign, remember, wasPointer } from '../shared/answers.js';
 import { ink, onlyInk, share, textColors } from '../shared/image.js';
-import { describe, grown, SENTENCE, similarity } from '../shared/layout.js';
+import { colorDistance, describe, grown, SENTENCE, similarity } from '../shared/layout.js';
 import { isButtonBar, isButtons, isYesOrNo } from '../shared/menu.js';
 import { repair } from './ocr.js';
 
@@ -74,11 +74,18 @@ export class Fixtures {
     const found = new Set();
     for (const l of lines) {
       if (found.has(l) || !isButtons(l.text)) continue;
-      let row = lines.filter((o) => o === l || Fixtures.#level(o, l)).sort((a, b) => a.x - b.x);
-      row = row.slice(row.findIndex((o) => isButtons(o.text)), row.findLastIndex((o) => isButtons(o.text)) + 1);
-      // "… until I come / back." The last word of the text stands further away.
-      const gaps = row.slice(1).map((o, i) => o.x - row[i].x - row[i].w), far = (g) => g > 4 * l.h && gaps.filter((v) => v > 0.4 * g).length < 2;
-      if (far(gaps[0])) row.shift(); else if (far(gaps.at(-1))) row.pop();
+      const all = lines.filter((o) => o === l || Fixtures.#level(o, l)).sort((a, b) => a.x - b.x);
+      let from = all.findIndex((o) => isButtons(o.text)), to = all.findLastIndex((o) => isButtons(o.text));
+      // A word that is not in the table belongs to it as well if it stands there in the same type and colour and at the same distance as the others.
+      const space = (i) => all[i + 1].x - all[i].x - all[i].w, usual = Math.max(0, ...all.slice(from, to).map((_, i) => space(from + i)));
+      const text = lines.filter((o) => !Fixtures.#level(o, l) && !isButtons(o.text)), small = text.length > 0 && l.h < 0.8 * Math.min(...text.map((o) => o.h));
+      const alike = (o) => Math.abs(o.h - l.h) < 0.25 * l.h, one = (o, i) => o && [...o.text].length < 15 && !SENTENCE.test(o.text) && alike(o) && colorDistance(o.color?.fg, l.color?.fg) < 60 && space(i) < 1.6 * usual;
+      while (one(all[from - 1], from - 1)) from--;
+      while (one(all[to + 1], to)) to++;
+      let row = all.slice(from, to + 1);
+      // "… until I come / back." The last word of the text stands further away. If the buttons are smaller than the text, their type shows that it is none.
+      const gaps = row.slice(1).map((o, i) => o.x - row[i].x - row[i].w), far = (g, o) => !(small && alike(o) && isButtons(o.text)) && g > 4 * l.h && gaps.filter((v) => v > 0.4 * g).length < 2;
+      if (far(gaps[0], row[0])) row.shift(); else if (far(gaps.at(-1), row.at(-1))) row.pop();
       if (isButtonBar(row.map((o) => o.text).join(''))) for (const o of row) found.add(o);
     }
     for (const { text, x, y, w, h } of found) {
@@ -105,10 +112,22 @@ export class Fixtures {
     }
   }
 
-  /** Has it come back together with others, one below the other? null if that cannot be told, because the text above them has come at the same time. */
+  /** Could these two be answers to the same question? They stand beside each other, or not far below each other, though the selected one may be moved to the right. */
+  static #company(r, l) {
+    if (Fixtures.#level(r, l)) return [r, l].every((o) => [...o.text].length < 25 && !SENTENCE.test(o.text) && !isButtons(o.text)) && Math.abs(r.h - l.h) < 0.25 * l.h;
+    return Math.abs(r.y - l.y) < 4 * l.h && (Math.min(r.x + r.w, l.x + l.w) > Math.max(r.x, l.x) || Math.abs(r.x - l.x) < 1.6 * l.h);
+  }
+
+  /** Is this one of several entries below a question? Many games show the next question in the same moment, above the same answers. */
+  static #asked(l, lines) {
+    const question = lines.findLast((r) => r.y < l.y - 0.5 * l.h && /[?？]["'”’»」』)\]]*$/u.test(r.text));
+    return Boolean(question) && lines.some((r) => r !== l && r.y > question.y + 0.5 * question.h && /\p{L}{2}|\p{Lo}/u.test(r.text) && Fixtures.#company(r, l));
+  }
+
+  /** Has it come back together with others? null if that cannot be told, because the text above them has come at the same time. */
   #together(o, l, lines, speakers) {
     const words = (r) => /\p{L}{2}|\p{Lo}/u.test(r.text) && !speakers.has(r.text), like = (g, r) => Fixtures.#level(g, r) && Fixtures.#column(g, r) && (g.text === r.text || grown(g.text, r.text) || similarity(g.text, r.text) > 0.6);
-    const beside = lines.filter((r) => r !== l && words(r) && !Fixtures.#level(r, l) && Fixtures.#column(r, l)), others = beside.filter((r) => !o.gone.some((g) => like(g, r)));
+    const beside = lines.filter((r) => r !== l && words(r) && Fixtures.#company(r, l)), others = beside.filter((r) => !o.gone.some((g) => like(g, r)));
     // Those that have been away as well belong to it for certain, even if one of them was found a little later.
     if (beside.some((r) => { const p = this.#known(r); return p?.gone && (others.includes(r) || !p.gone.some((g) => like(g, l))); })) return true;
     if (!others.length) return false;
@@ -135,15 +154,21 @@ export class Fixtures {
         if (together) known.beside = [];
         // Rows that appear one after the other while a line is typed out are one and the same line.
         const same = known.beside.findLastIndex((t) => !Fixtures.#other(t, rest));
-        if (same >= 0) { if (!known.beside[same].startsWith(rest)) known.beside[same] = rest; } else if (together !== null) known.beside.push(rest);
+        if (same >= 0) { if (!known.beside[same].startsWith(rest)) known.beside[same] = rest; } else if (together !== null && !Fixtures.#asked(l, lines)) known.beside.push(rest);
       }
       this.all.splice(this.all.indexOf(known), 1);
       this.all.push(Object.assign(known, look));
     }
     this.all = this.all.slice(-120);
-    // Buttons beside each other are found singly at one time and in one piece at another, so go by the place.
+    // Buttons beside each other are found singly at one time and in one piece at another, so go by the place. But where dialogue has stood as well, before or after a menu, other words are dialogue again.
+    // The bar is known by its words.
     const settled = [...this.bar, ...this.all.filter((o) => o.beside.length > 2 && !speakers.has(o.text) && !isYesOrNo(o.text) && !this.#passing(o))];
-    const covered = (l) => settled.reduce((n, o) => n + (Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.6 * Math.min(o.h, l.h) ? Math.max(0, Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x)) : 0), 0) / l.w;
+    const says = (a, b) => within(a, b) || (b.length > 2 && a.includes(b)), over = (o, l) => (Math.min(o.y + o.h, l.y + l.h) - Math.max(o.y, l.y) > 0.6 * Math.min(o.h, l.h) ? Math.max(0, Math.min(o.x + o.w, l.x + l.w) - Math.max(o.x, l.x)) : 0);
+    const covered = (l) => {
+      const like = (o, t) => says(t, o.text) || says(o.text, t) || similarity(o.text, t) > 0.6, there = settled.filter((o) => over(o, l) && (!this.bar.includes(o) || like(o, l.text))), button = (t) => there.some((o) => like(o, t));
+      if (there.length && !button(l.text) && this.all.some((p) => p.beside.length < 3 && p.text !== l.text && over(p, l) && !button(p.text))) return 0;
+      return there.reduce((n, o) => n + over(o, l), 0) / l.w;
+    };
     const kept = lines.filter((l) => speakers.has(l.text) || isYesOrNo(l.text) || covered(l) < 0.6), middle = (l) => l.y + l.h / 2;
     // A single sign close in front of a row is the pointer of a choice, not a button.
     const points = (l) => [...l.text].length === 1 && kept.some((o) => o.x > l.x && o.x - l.x - l.w < 1.2 * o.h && Math.abs(middle(o) - middle(l)) < 0.4 * o.h);

@@ -192,8 +192,10 @@ export function isButtons(text) { const { n, other } = buttonsIn(text); return n
 const plain = (text) => keyOf(text.trim().replace(/[\s.…:：!！?？]+$/u, ''));
 /** Is this such a word, in whatever language? */
 export const isMenuWord = (text) => FOUND.has(plain(text));
-/** "Yes" and "No" are answers, wherever they stand, and never buttons. */
-export const isYesOrNo = (text) => ['Yes', 'No'].includes(ROWS[FOUND.get(plain(text))?.row]?.[0][0]);
+// Not in the table, because "True." is also what people say in a conversation, and then it is translated in another way.
+const TRUE_OR_FALSE = new Set('true false wahr richtig falsch vrai faux verdadero verdadeiro falso vero верно неверно правда ложь prawda fałsz 正确 错误 对 错 正確 錯誤 對 錯 正しい 間違い 참 거짓'.split(' ').map(keyOf));
+/** "Yes" and "No", "True" and "False" are answers, wherever they stand, and never buttons. */
+export const isYesOrNo = (text) => ['Yes', 'No'].includes(ROWS[FOUND.get(plain(text))?.row]?.[0][0]) || TRUE_OR_FALSE.has(plain(text));
 
 /** The same for a speaker who is only called "me", "you" or "everyone". "Io" and "Ty" are names, unless the game is Italian or Polish. */
 export function speakerWord(name, target, source = '') {

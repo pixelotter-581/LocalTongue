@@ -96,11 +96,8 @@ test('Windows did not know at first on which window the frame lies', async () =>
   assert.equal(state().game, 'My Game');
   // As soon as the look of the game is known, a browser that comes in front of it is not taken for the game.
   await start({ region: null }, [GAME, BROWSER]);
-  world.under = () => (world.questions < 2 ? null : '12');
-  world.keys.get('Alt+1')();
-  assert.ok(await until(() => world.keys.has('Escape')));
-  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
-  assert.ok(await until(() => state().watching && world.questions === 1));
+  world.under = inFront;
+  await framed();
   appears('The first line of the game.');
   assert.ok(await stands('The first line of the game.'));
   await wait(1200);
@@ -108,6 +105,49 @@ test('Windows did not know at first on which window the frame lies', async () =>
   world.windows = [BROWSER, GAME];
   assert.equal(await comes('How to beat the dragon in ten easy steps', { size: 15 }, 500), false);
   assert.equal(state().game, 'My Game');
+});
+
+/** Windows has no answer to the first question. Afterwards it names the window that is in front. */
+const inFront = () => (world.questions < 2 ? null : world.windows[0].id.split(':')[1]);
+async function framed() {
+  world.keys.get('Alt+1')();
+  assert.ok(await until(() => world.keys.has('Escape')));
+  await call('picked', { x: 0.1, y: 0.7, w: 0.8, h: 0.25 });
+  assert.ok(await until(() => state().watching && world.questions === 1));
+}
+
+test('the browser covers the game before its first line, and Windows did not know where the frame lies', async () => {
+  // Also with a notification that was in front of both and is gone.
+  for (const before of [[GAME, BROWSER], [NEWS, GAME, BROWSER]]) {
+    await start({ region: null }, before);
+    world.under = inFront;
+    await framed();
+    world.windows = [BROWSER, GAME];
+    await comes('How to beat the dragon in ten easy steps', { size: 15 }, 500);
+    world.windows = [GAME, BROWSER];
+    for (const text of ['The first line of the game.', 'And the second one.']) assert.ok(await comes(text), text);
+    assert.ok(await comes('A demon speaks in red letters.', { fg: RED }));
+    assert.equal(state().game, 'My Game');
+  }
+});
+
+test('a clock that is always in front does not give its name to the game', async () => {
+  const CLOCK = win(16, 'Clock');
+  await start({ region: null }, [CLOCK, GAME, BROWSER]);
+  world.under = () => (world.questions < 2 ? null : '11');
+  await framed();
+  assert.ok(await comes('The first line of the game.'));
+  assert.ok(await until(() => state().game === 'My Game'));
+  assert.ok(await comes('And the second one.'));
+});
+
+test('somebody speaks English in a Japanese game, and then the others go on', async () => {
+  await start({ target: 'zh' }, [GAME]);
+  await on();
+  for (const text of ['今日は早く起きた。', 'Welcome to our little town.', 'We are very happy to see you.', 'Please follow me to the inn.', 'You must be tired.']) assert.ok(await comes(text), text);
+  // Without the lines before, this could be Chinese as well, and then there would be nothing to translate.
+  assert.ok(await comes('了解。'));
+  assert.equal(state().source, 'ja');
 });
 
 test('the title of the game has changed since the last time: its lines do not have to wait', async () => {

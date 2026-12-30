@@ -143,6 +143,39 @@ test('the same answers below several questions are no buttons, for they go away 
   assert.deepEqual(see('What a long way that was.', 'Auto', 'Skip'), ['What a long way that was.']);
 });
 
+test('answers beside each other, at the right edge, or of which the selected one is moved are no buttons either', () => {
+  const none = new Set(), asked = [['That sword costs 300 gold. Buy it?', 'Thank you very much!'], ['Would you like to equip it right now?', 'It suits you well.'], ['Do you need anything else today?', 'Then farewell, traveller.'], ['Shall I repair your old shield?', 'That was hard work.'], ['Will you come to the feast tonight?', 'We shall see.']];
+  const places = { 'beside each other': () => [row('Accept', 100, 140, 90), row('Decline', 330, 140, 100)], 'at the right edge': () => [row('Accept the offer', 755, 95, 208), row('Leave', 886, 140, 77)], moved: (n) => [row('Trade', n ? 100 : 145, 95, 70), row('Refuse', n ? 145 : 100, 140, 90)] };
+  for (const [name, list] of Object.entries(places)) {
+    const f = new Fixtures(), read = (text, ...more) => f.without([row(text, 54, 50, text.length * 13), ...more], none).map((l) => l.text), typed = (text) => { for (let n = 6; n < text.length + 6; n += 6) read(text.slice(0, n)); };
+    for (const [question, reply] of asked) { typed(question); for (const n of [0, 1]) assert.deepEqual(read(question, ...list(n)), [question, ...list(n).map((l) => l.text)], `${name}: ${question}`); typed(reply); }
+  }
+  // "True" and "False" are there all the time, while one question takes the place of the other.
+  const f = new Fixtures();
+  for (const text of ['The moon is made of cheese.', 'Water boils at 100 degrees.', 'The sun turns around us.', 'Whales are fish.', 'Iron is heavier than gold.']) assert.deepEqual(f.without([row(text, 54, 50, text.length * 13), row('True', 100, 95, 60), row('False', 100, 140, 70)], none).map((l) => l.text), [text, 'True', 'False']);
+});
+
+test('answers that stay while the next question appears at once are no buttons', () => {
+  const none = new Set(), list = ['Buy', 'Sell', 'Leave'], f = new Fixtures(), read = (g, text, ...more) => g.without([row(text, 54, 50, text.length * 13), ...more.map((t, i) => row(t, 100, 95 + 45 * i, t.length * 15))], none).map((l) => l.text);
+  for (const question of ['Are you ready for this?', 'Is there anything else?', 'Shall I repair your old shield?', 'Do you like to travel by night?', 'Have you ever told a lie?', 'Would you rather stay at home?']) assert.deepEqual(read(f, question, ...list), [question, ...list]);
+  // But what stands below all other texts as well is one.
+  const g = new Fixtures();
+  for (const text of ['Where have you been?', 'I was looking for you.', 'Is it raining outside?', 'Let us go home now.', 'Nobody has seen her.', 'Who told you that?']) read(g, text, 'Wares', 'Rumours');
+  assert.deepEqual(read(g, 'Do you know the way?', 'Wares', 'Rumours'), ['Do you know the way?']);
+});
+
+test('dialogue that stands where a menu was is not taken for its buttons', () => {
+  const f = new Fixtures(), none = new Set(), read = (...rows) => f.without(rows.map((r) => (Array.isArray(r) ? r : [r, 54])).map(([t, x], i) => row(t, x, 24 + 46 * i, t.length * 14)), none).map((l) => l.text), menu = [['Buy something', 54], ['Sell something', 54], ['Leave the shop', 54]];
+  read('Welcome to my shop.', 'What can I do for you?');
+  // A shop: below texts that change, the same entries stand all the time.
+  for (const text of ['A healing potion, 30 gold.', 'Strong ether, 80 gold.', 'An iron sword, 300 gold.', 'A lantern with oil, 25 gold.', 'Old map of the coast, 60 gold.']) read(text, ...menu);
+  for (const [a, b] of [['I hope you will like', 'that sword.'], ['Come back whenever you need', 'something new.'], ['Now I have to look after', 'my horses.'], ['They say that somebody broke into', 'the old mill.']]) { read(a); assert.deepEqual(read(a, b), [a, b]); }
+  // The save screen has its tabs where the text stands otherwise. They are known by their words, and other words are none of them.
+  const g = new Fixtures(), see = (...rows) => g.without(rows, none).map((l) => l.text), tabs = [['Save', 60], ['Load', 170], ['Settings', 280], ['Menu', 440]].map(([t, x]) => row(t, x, 24, t.length * 14));
+  see(...tabs);
+  for (const text of ['Come in.', 'Who is there?', 'It is only me.', 'Good night.']) assert.deepEqual(see(row(text, 60, 24, text.length * 14)), [text]);
+});
+
 test('a sign that comes and goes alone at the end of every line is a button', () => {
   const none = new Set(), lines = [['It has been such a long time since you', 'left this town without a word.'], ['The harbour is empty now, and most of the', 'people I knew have gone away.'], ['Only the old lighthouse keeper still comes', 'down to the market on Fridays.'], ['He told me that a ship was seen last night', 'close to the northern rocks.'], ['Nobody believes him, of course, for he has', 'said the same thing every winter.'], ['But this time I found a wet footprint on', 'the stairs of the chapel.'], ['Come with me and I will show you where it', 'is before the rain washes it off.']];
   for (const x of [820, 60]) {
@@ -171,6 +204,17 @@ test('small grey buttons that are only overlooked have not gone away', () => {
   // The next text stands where they were, and its letters have the same colour.
   const over = [120, 160].map((y, i) => row(['that is what everybody says who comes', 'from the other side of the river'][i], 40, y, 520, 24));
   assert.deepEqual(all(false, over), [texts[6], 'Wares', 'Rumours'], 'other text has taken their place');
+});
+
+test('a word that nobody knows belongs to the button bar if it stands there in the same way', () => {
+  const none = new Set(), at = (words, x = 200, step = 85) => words.map((t, i) => row(t, x + i * step, 215, t.length * 10, 18));
+  for (const words of [['Save', 'Load', 'Auto', 'Skip', 'Log', 'Config', 'Hide'], ['Close', 'Save', 'Load', 'Auto', 'Skip', 'Log']]) assert.deepEqual(new Fixtures().without([row('Mara', 60, 14, 75, 30), row('Hi there! How was class?', 60, 62, 330, 34), ...at(words)], none).map((l) => l.text), ['Mara', 'Hi there! How was class?'], words.join());
+  // One of them stands alone on the other side.
+  assert.deepEqual(new Fixtures().without([row('Hi there! How was class?', 60, 62, 330, 34), row('Menu', 60, 215, 49, 18), ...at(['Save', 'Load', 'Auto', 'Skip'], 700)], none).map((l) => l.text), ['Hi there! How was class?']);
+  // A name beside it is no button, though it is written as small.
+  for (const [x, color] of [[60, WHITE], [130, { ...WHITE, fg: [250, 220, 90] }]]) assert.deepEqual(new Fixtures().without([{ ...row('Mara', x, 14, 48, 19), color }, ...at(['Save', 'Load', 'Auto', 'Skip'], 200).map((l) => ({ ...l, y: 14 })), row('Hi there! How was class?', 60, 62, 330, 34)], none).map((l) => l.text), ['Mara', 'Hi there! How was class?']);
+  // The last row of the text, in its own type, does not belong to it.
+  assert.deepEqual(new Fixtures().without([row('Then go, but promise me that you', 60, 62, 430, 34), row('come back', 60, 208, 120, 34), ...at(['Save', 'Load', 'Auto', 'Skip'], 700)], none).map((l) => l.text), ['Then go, but promise me that you', 'come back']);
 });
 
 test('the button bar of a visual novel is left out from the first line on', () => {

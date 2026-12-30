@@ -42,7 +42,7 @@ test('the row of buttons below the text of a visual novel', () => {
 test('single buttons, and the two answers that never are any', () => {
   for (const text of ['Skip', 'Auto Skip', 'Q.Save Q.Load', '快进', 'スキップ']) assert.ok(isButtons(text), text);
   for (const text of ['Next', 'Go to the harbour', 'Nobody', 'Save the village!', '']) assert.ok(!isButtons(text), text);
-  for (const text of ['Yes', 'No.', 'NO', 'はい', 'いいえ', '是', '否', '예', 'Да', 'Nein!', 'Sí']) assert.ok(isYesOrNo(text), text);
+  for (const text of ['Yes', 'No.', 'NO', 'はい', 'いいえ', '是', '否', '예', 'Да', 'Nein!', 'Sí', 'True', 'Falsch', '对', '错', 'Верно']) assert.ok(isYesOrNo(text), text);
   for (const text of ['Nobody', 'No way', 'Next', 'Si vous voulez', '']) assert.ok(!isYesOrNo(text), text);
 });
 

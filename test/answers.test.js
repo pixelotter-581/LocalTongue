@@ -278,6 +278,18 @@ test('a coloured row in the middle of a sentence is no answer, even if there was
   assert.deepEqual(shown(seen(['What now?', 'Take the road.', ['Open the northern gate.', { fg: YELLOW }], 'Wait here.']))?.length, 4);
 });
 
+test('a whole answer may end like a sentence that goes on', () => {
+  const lists = [['你要和我一起去吗？', '是的', '不是'], ['可以帮我一个忙吗？', '好的', '没空', '再说吧'], ['どこへ行きますか？', '北へ', '南へ'], ['Was willst du tun?', 'Komm mit', 'Bleib hier'], ['What is it that you want from me?', 'Someone to talk to', 'Something to eat'], ['Will you help me?', 'Of course', '...no.'], ['What will you do?', 'Tell him the truth', '(say nothing.)']];
+  for (const [question, ...list] of lists) for (const look of [{ fg: YELLOW }, { bg: BLUE }]) for (const chosen of list.keys()) assert.deepEqual(shown(answers(rows(question, ...list.map((t, i) => (i === chosen ? [t, look] : t))), { reach: 700 })), [question, ...list], `${question} ${list[chosen]}`);
+  // But these are sentences, though there was room left beside the first row.
+  for (const [a, b, c] of [['You will find the', 'Golden Crown', 'in the old mill.'], ['Nobody but', 'Mara', 'knows the way.'], ['Bring mir', 'drei Heilkräuter', 'aus dem Wald.'], ['村の中央に', '古い井戸', 'があります。']]) assert.equal(answers(rows(a, [b, { fg: YELLOW }], c), { reach: 700 }), null, `${a} ${b} ${c}`);
+});
+
+test('answers beside each other keep their order, though one reaches further down than the other', () => {
+  const at = (text, x, y, h) => ({ ...row(text, 0, { x, h }), y });
+  for (const list of [['Accept', 'Decline'], ['OK', 'Cancel'], ['Buy', 'Sell', 'Leave']]) for (const by of [-4, 4]) assert.deepEqual(shown(answers([at('What will you do now?', 60, 20, 34), ...list.map((t, i) => at(t, 100 + 230 * i, 110 + (i ? 0 : by), 32))])), ['What will you do now?', ...list]);
+});
+
 test('a light in the scene that is read as a letter is no answer', () => {
   const WHITE = { fg: [240, 240, 240], bg: [20, 20, 30], spread: 40 }, YELLOW = { fg: [255, 226, 139], bg: [20, 20, 30], spread: 40 };
   const said = [{ text: 'Captain', conf: 1, x: 28, y: 23, w: 108, h: 37, color: YELLOW }, { text: "Then carry her. It's not that deep:", conf: 0.98, x: 29, y: 67, w: 406, h: 35, color: WHITE }];

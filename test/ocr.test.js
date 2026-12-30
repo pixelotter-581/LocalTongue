@@ -87,6 +87,9 @@ test('"是" above "否" are two answers, although they are found in one box', as
   const { image, boxes } = stack(2);
   assert.deepEqual((await reader([boxes[0], boxes[1], { x: 110, y: 58, w: 200, h: 34, score: 0.9 }], ['是', '否']).read(image)).lines.filter((l) => l.x < 100 && l.y > 50).map((l) => l.text), ['是否']);
   assert.deepEqual((await reader(boxes, ['Ye', 'No']).read(image)).lines.map((l) => l.text), ['要保存进度吗？', '是否']);
+  // Two columns beside each other are a text that is written downwards.
+  const columns = stack(5), beside = { ...columns.boxes[1], x: columns.boxes[1].x + 60 };
+  assert.equal((await reader([...columns.boxes, beside], ['今', '日', 'は', '早', 'く']).read(columns.image)).lines.some((l) => l.text === '今'), false);
   // A whole screen: there a text may also be written downwards.
   const wide = stack(2, { width: 12000 });
   assert.deepEqual((await reader(wide.boxes, ['出', '口']).read(wide.image)).lines.map((l) => l.text), ['要保存进度吗？', '是否']);

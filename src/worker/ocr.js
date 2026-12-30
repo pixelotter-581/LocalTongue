@@ -236,9 +236,9 @@ export class Ocr {
     return { lines: lines.sort((a, b) => a.y - b.y || a.x - b.x), recogniser, strange };
   }
 
-  /** Characters one below the other, with no other text beside them, are read one by one. On a whole screen they are more often a text that is written downwards, unless they say "是" and "否". */
+  /** Characters one below the other, with no other text beside them, are read one by one. Two such columns, or one on a whole screen, are more often a text that is written downwards, unless they say "是" and "否". */
   async #stack(img, found, boxes, options) {
-    const parts = boxes.some((b) => b !== found && b.w > 1.5 * b.h && Math.min(b.y + b.h, found.y + found.h) - Math.max(b.y, found.y) > 0.5 * b.h) ? null : stacked(img, found), rows = [];
+    const parts = boxes.some((b) => b !== found && (b.w > 1.5 * b.h || b.h > 1.6 * b.w) && Math.min(b.y + b.h, found.y + found.h) - Math.max(b.y, found.y) > 0.5 * Math.min(b.h, found.h)) ? null : stacked(img, found), rows = [];
     for (const b of parts ?? []) rows.push(...await this.#row(img, b, parts, options));
     return parts && rows.length === parts.length && rows.every((l) => l.conf > 0.8 && CJK.test(l.text) && [...letters(l.text)].length === 1 && (!isScreen(img) || isYesOrNo(l.text))) ? rows.map((l) => ({ ...l, found })) : null;
   }

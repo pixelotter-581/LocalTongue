@@ -30,17 +30,26 @@ const bare = (r) => r.text.replace(ARROW, '').replace(NUMBER, '');
 const letters = (r) => r.text.replace(/[^\p{L}\p{N}]/gu, '');
 const said = (rows) => rows.map(letters).join('|');
 
-/** Do the words show that the sentence goes on from row a to row b, however much room was left? "Only the brave / Captain Harkon / can help you now." end: how the text ends */
-const continues = (a, b, end) => goesOn(a.text) || (!SENTENCE.test(a.text) && UPPER.test(bare(a)) && LOWER.test(bare(b)) && SENTENCE.test(end));
+/** Do the words show that the sentence goes on from row a to row b, however much room was left? "Only the brave / Captain Harkon / can help you now." end: how the text ends; list: as in flows() */
+const continues = (a, b, end, list) => goesOn(a.text, list) || (!SENTENCE.test(a.text) && UPPER.test(bare(a)) && /^\p{Ll}/u.test(bare(b)) && SENTENCE.test(end));
+
+/**
+ * Could these rows be answers as they stand, each complete by itself? Then "是的", "北へ" and "Komm mit" do not show that a sentence goes on.
+ * They stand below a question or are very short, they all begin alike, and they end alike.
+ */
+function complete(rows) {
+  const asked = rows.findIndex((r, i) => i < rows.length - 1 && ASKS.test(r.text)), below = rows.slice(asked + 1), stops = below.filter((r) => /[.!…。！]["'”’»」』)\]]*$/u.test(r.text)).length, small = below.filter((r) => /^\p{Ll}/u.test(bare(r))).length;
+  return below.length > 1 && (asked >= 0 || below.every((r) => isCjk(bare(r)[0] ?? '') && [...bare(r)].length < 5)) && [0, below.length].includes(small) && [0, below.length].includes(stops);
+}
 
 /**
  * Does the text of one row go on in the next? Only if the sentence is open and there was no room left for the next word.
- * edge: how far to the right the text may reach; small: the answers themselves begin with small letters; sure: that there are answers is certain already
+ * edge: how far to the right the text may reach; list: each row could be a whole answer; small: the answers themselves begin with small letters; sure: that there are answers is certain already
  */
-function flows(last, r, edge, small, sure) {
+function flows(last, r, edge, list, small, sure) {
   const h = Math.min(last.h, r.h), gap = r.y - last.y - last.h;
   if (level(last, r) || gap > 1.1 * h || gap < -0.5 * h) return false;
-  if (goesOn(last.text)) return true;
+  if (goesOn(last.text, list)) return true;
   if (SENTENCE.test(last.text)) return false;
   const free = edge - last.x - last.w, need = firstWord(r);
   if (LOWER.test(r.text) && !small) return free < 2.5 * need + 2 * h;
@@ -151,7 +160,10 @@ export function alone(image, row, rows) {
  */
 function rowsOf(lines, width) {
   const heights = lines.filter((l) => [...l.text].length > 1).map((l) => l.h).sort((a, b) => a - b), usual = heights[heights.length >> 1] ?? 0;
-  const rows = mergeRows(withoutSigns(lines.filter((l) => Math.max(l.w, l.h) > 0.35 * usual), { screen: true }), 1.6, true), last = rows.at(-1), others = rows.slice(0, -1);
+  const merged = mergeRows(withoutSigns(lines.filter((l) => Math.max(l.w, l.h) > 0.35 * usual), { screen: true }), 1.6, true), beside = [];
+  // Entries beside each other are read from left to right, though "Accept" reaches further down than "Decline" and is found a little higher or lower.
+  for (const r of merged) if (beside.length && level(beside.at(-1)[0], r)) beside.at(-1).push(r); else beside.push([r]);
+  const rows = beside.flatMap((b) => (b.every((r) => brief(r.text)) ? b.sort((p, q) => p.x - q.x) : b)), last = rows.at(-1), others = rows.slice(0, -1);
   const sign = width && last && [...last.text].length <= 2 && last.x > 0.6 * width && others.every((o) => o.x + 0.5 * o.w < last.x && !level(o, last));
   return sign ? others : rows;
 }
@@ -173,7 +185,7 @@ function arrowRow(rows) {
 }
 
 /** Has the whole row this look, from the first letter to the last? In the middle of a sentence it is mostly some words of a row that are coloured. */
-function whole(image, r) {
+function throughout(image, r) {
   if (!image?.data?.length || !r.color?.bg) return false;
   const w = Math.min(r.w / 2, 1.5 * r.h);
   return [r.color.fg, r.color.bg].every((c) => { const all = share(image, r, c); return all > 0 && [r.x, r.x + r.w - w].every((x) => share(image, { ...r, x, w }, c) > 0.4 * all); });
@@ -226,10 +238,10 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
   const width = image?.width ?? 0, rows = rowsOf(lines, width);
   if (rows.length < 2 || rows.length > 30) return null;
   const numbers = rows.filter((r) => numberOf(r) >= 0), counted = numbers.length > 1 && numberOf(numbers[0]) <= 1 && numbers.every((r, i) => numberOf(r) === numberOf(numbers[0]) + i);
-  const edge = Math.max(0.6 * width, reach, ...rows.map((r) => r.x + r.w)), end = (r) => r.x + r.w, low = rows.every((r) => LOWER.test(bare(r)));
+  const edge = Math.max(0.6 * width, reach, ...rows.map((r) => r.x + r.w)), end = (r) => r.x + r.w, low = rows.every((r) => LOWER.test(bare(r))), whole = complete(rows);
   // The longest row alone does not show how far the text may reach. If nothing else has come about as far, what begins like an entry below it is one: with a capital letter, or small like all the others.
   const alone = (a, b) => end(a) - Math.max(reach, ...rows.filter((o) => o !== a).map(end)) > 1.2 * firstWord(b) + 0.3 * a.h;
-  const goes = (a, b, ...more) => flows(a, b, edge, ...more) && (goesOn(a.text) || !(low || UPPER.test(b.text)) || !alone(a, b));
+  const goes = (a, b, ...more) => flows(a, b, edge, whole, ...more) && (goesOn(a.text, whole) || !(low || UPPER.test(b.text)) || !alone(a, b));
   const prose = rows.some((r, i) => i && (SENTENCE.test(r.text) || (/[,;，、]/.test(r.text) && [...r.text].length > (isCjk(r.text[0]) ? 14 : 40)) || (i > 1 && goes(rows[i - 1], r, low))));
   // "◆ Mara" above what she says: the sign belongs to the name.
   const ornament = (r) => r === rows[0] && prose && brief(bare(r)) && !isMenuWord(bare(r));
@@ -262,7 +274,7 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
       // Where the colour covers a row from the first letter to the last, one clear end is enough: then the text has only happened to come that far on the other side.
       // Unless its words go on there: a selected answer has its colour from beginning to end.
       const small = texts.every((r) => LOWER.test(bare(r))), runs = [prev && goes(prev, other[0], small), next && goes(other.at(-1), next, small)].filter((v) => v !== undefined);
-      const inside = (prev && continues(prev, other[0], end)) || (next && continues(other.at(-1), next, end)) || (other.every((r) => whole(image, r)) ? runs.every(Boolean) : runs.some(Boolean));
+      const inside = (prev && continues(prev, other[0], end, whole)) || (next && continues(other.at(-1), next, end, whole)) || (other.every((r) => throughout(image, r)) ? runs.every(Boolean) : runs.some(Boolean));
       // Mara: "I need your help. Find the crown." Somebody speaks, and one sentence is coloured: that is no choice either.
       const hint = named && texts.length < 3 && texts.some((r) => SENTENCE.test(r.text)) && texts.every((r) => !r.color?.tight);
       if (!inside && !hint && !ornament(other[0])) sure = [selected = other[0], next].filter(Boolean), coloured = other;

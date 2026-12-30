@@ -78,7 +78,7 @@ export function splitSpeaker(rows, known = new Set()) {
   const [a, b] = rows;
   const short = [...name].length <= (isCjk(name[0] ?? '') ? 10 : 24) && name.split(/\s+/).length <= 4;
   const looksLikeName = /^[\p{Lu}\p{Lo}\d?？]/u.test(name) && (!ENDS.test(name) || /^[?？]+$/.test(name) || /\b(Mr|Mrs|Ms|Dr|St)\.$/.test(name)) && !/[,;，、]/.test(name);
-  if (!short || !looksLikeName || goesOn(name)) return { speaker: '', rows };
+  if (!short || !looksLikeName || (goesOn(name) && !(CALLED.test(name) && !WHOSE.test(name)))) return { speaker: '', rows };
   const gap = b.y - (a.y + a.h);
   const next = rows[2] ? rows[2].y - (b.y + b.h) : 0;
   const apart = gap > 0.45 * b.h || (rows[2] && gap > next + 0.25 * b.h);
@@ -158,8 +158,16 @@ const LOWER = /^\p{Ll}/u;
 const BEFORE_MORE = new Set(('the a an of to and or with for from your der die das den dem des ein eine einen einem einer eines und oder mit von vom zum zur zu für auf im aus bei ' +
   'le les la une du de et ou à au aux pour avec dans sur el los las una y con para por en del al il lo gli uno di da per che que qui os um uma dos das em com ' +
   'и в на с от из для к по за не i w z na od dla że').split(' '));
-/** The sentence goes on in the next row: behind a comma, a small word, or a particle ("村の中央に", "마법을"). */
-export const goesOn = (text) => /[,;，、を与與把从從를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u.test(text) || (text.includes(' ') && BEFORE_MORE.has(text.split(/[\s'’(]/).at(-1)));
+/** With these a short answer may end all the same: "Someone to talk to", "Komm mit", "Let him die". */
+const MAY_END = new Set('to of with for from an die du das ein da um uma mit von auf aus zu für bei uno una une avec pour за'.split(' '));
+const PARTICLE = /[を를는]$|[\p{Script=Han}\p{Script=Katakana}ー][にはがでとのもへや]$|[^目]的$|[^마가노]을$/u;
+/** The sentence goes on in the next row: behind a comma, a small word, or a particle ("村の中央に", "마법을"). answer: a whole answer may stand here as well, such as "是的", "北へ" or "Komm mit". */
+export function goesOn(text, answer = false) {
+  const last = text.includes(' ') ? text.split(/[\s'’(]/).at(-1) : '';
+  return /[,;，、与與把从從]$/u.test(text) || (!answer && PARTICLE.test(text)) || (BEFORE_MORE.has(last) && !(answer && MAY_END.has(last)));
+}
+/** People who are called by what they do or whom they belong to: 掌柜的, 看门的, 志の. But not 我的 or 君の. */
+const CALLED = /^(?:[\p{Script=Han}]{2,3}的|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]{1,2}の)$/u, WHOSE = /[我你您他她它们們谁誰这這那家己私俺僕君彼女]/u;
 const middleX = (r) => r.x + r.w / 2;
 /** Room that the first word of this row needs, with the space in front of it. */
 export const firstWord = (r) => (isCjk(r.text[0]) ? 2 : r.text.split(' ')[0].length + 1) * (r.w / Math.max(1, [...r.text].length));

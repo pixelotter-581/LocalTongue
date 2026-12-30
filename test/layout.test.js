@@ -61,6 +61,12 @@ test('small print below the text is left out', () => {
   assert.equal(readDialogue(rows.slice(1)).text, 'when our classes end.');
 });
 
+test('people who are called by what they do, and names that end like a word before a noun', () => {
+  const white = { fg: [250, 250, 250] }, color = { fg: [250, 220, 90] }, box = (name, text) => readDialogue([{ ...row(name, 20, 0, name.length * 28), color }, { ...row(text, 20, 40, text.length * 26), color: white }]).speaker;
+  for (const [name, text] of [['掌柜的', '客官，里面请！'], ['看门的', '没有令牌，谁也不许进去。'], ['算命的', '施主，你最近要小心。'], ['志の', 'お帰りなさいませ。']]) assert.equal(box(name, text), name);
+  for (const [name, text] of [['我的', '钥匙在哪里？'], ['他们的', '船已经走了。'], ['君の', '名前は？']]) assert.equal(box(name, text), '', name);
+});
+
 test('does not mistake ordinary text for a speaker', () => {
   // A coloured row in the middle of a sentence: the row above it is no name, whatever the colours say.
   const gold = { fg: [255, 214, 60] }, white = { fg: [240, 240, 240] }, amid = (...texts) => readDialogue(texts.map((t, i) => ({ ...row(t, 20, i * 46, t.length * 14), color: i === 1 ? gold : white })));

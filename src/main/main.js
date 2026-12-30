@@ -253,13 +253,15 @@ async function drawDialogue(me, text, name) {
 }
 
 /** The language of the game: as set by the player, or as far as its letters tell. */
-const sourceOf = (texts) => (settings.get('source') !== 'auto' ? settings.get('source') : guessSource(texts, state.source) || state.source);
+const sourceOf = (texts) => (settings.get('source') !== 'auto' ? settings.get('source') : guessSource(texts, told) || state.source);
+let told = ''; // what other letters have said last
 let latin = 0; // sentences in Latin letters in a row
 function noteSource(text) {
   const auto = settings.get('source') === 'auto', kind = script(text);
   latin = kind === 'latin' ? latin + (/\S\s+\S/.test(text) ? 1 : 0) : kind === 'none' ? latin : 0;
   // Latin letters do not tell which language it is, but three sentences of them in a row tell that the one found before was wrong:
-  // until the game opened, another window may have stood there.
+  // until the game opened, another window may have stood there. Or somebody speaks English in a Japanese game: when other letters come back, it is remembered.
+  told = guessSource([text], told) || told;
   translator.source = auto && latin > 2 ? '' : sourceOf([text]);
   if (auto && translator.source !== state.source) update({ source: translator.source });
 }
@@ -296,7 +298,8 @@ async function frameText() {
   openGame(front.name);
   setWatching(true);
   // The one in front of all others may be a clock or a notification. Windows knows on which window the frame lies.
-  silent = 0;
+  silent = undecided = 0;
+  standing = { key: null };
   const here = front, d = display.bounds, under = await windowUnder({ x: d.x + (area.x + area.w / 2) * d.width, y: d.y + (area.y + area.h / 2) * d.height });
   const game = windows.find((w) => numberOf(w) === under);
   if (front !== here || !game) return;
@@ -331,7 +334,7 @@ async function openWindows() {
   return all && all.map((s) => ({ id: s.id, name: s.name.replace(/\s+/g, ' ').trim().slice(0, 80) })).filter(({ name }) => name && !NO_GAME.test(name));
 }
 
-let front = new Front(), framed = null, lookedAt = 0, standing = { key: '' }, silent = 0;
+let front = new Front(), framed = null, lookedAt = 0, standing = { key: null }, silent = 0, undecided = 0;
 
 /** Another window than the one that was in front has turned out to be the game. */
 function itIs(game) {
@@ -380,11 +383,25 @@ async function origin(event, again = false) {
   }
   lookedAt = performance.now();
   const drawn = framed, windows = await windowsAndGame(), where = front.where(windows);
-  if (where === 'game' || !windows || front.id === null) return where;
-  const under = await windowOf(event, windows, again), here = windows.find((w) => numberOf(w) === under);
-  // Windows had no answer when the frame was drawn. The first text in it is the game's, and so is what stands on the first window of those that were open then.
-  if (here && drawn && drawn === framed && (!front.looks.length || here.id === stillOpen(windows)?.id)) { framed = null; itIs(here); return front.where(windows, under); }
-  return front.where(windows, under);
+  if (!windows || front.id === null) return where;
+  const under = async () => { const id = await windowOf(event, windows, again); return { id, maybe: drawn !== null && drawn === framed && maybeGame(id, windows) }; };
+  // What is in front of all others need not be the game: if that is not certain yet, Windows is asked, but the text does not wait for it.
+  if (where === 'game') { if (drawn) under(); return where; }
+  const { id, maybe } = await under();
+  return maybe ? 'unsure' : front.where(windows, id);
+}
+
+/** Windows had no answer when the frame was drawn, and now says on which window the text stands. That settles which one is the game, or else this one may be it. */
+function maybeGame(under, windows) {
+  const here = windows.find((w) => numberOf(w) === under), before = framed.windows.findIndex((w) => w.id === here?.id), place = (w) => windows.findIndex((o) => o.id === w.id);
+  if (before < 0) return false; // no answer, or a window that has been opened since
+  // What was in front of it has gone, such as a notification, or is still there without covering the frame, such as a clock.
+  if (!framed.windows.slice(0, before).some((w) => place(w) > place(here))) { framed = null; itIs(here); return false; }
+  // It has come to the front since. That may be the browser, but also the game. As long as no text of the game is known, nothing is held back, and soon nobody asks any more.
+  if (front.looks.length) return false;
+  if (place(front) < 0) itIs(here);
+  if (++undecided > 3) silent = 2;
+  return true;
 }
 
 /** The first of the windows that were open when the frame was drawn. A notification may have been in front of the game; it is soon gone, the game is not. */
@@ -394,7 +411,7 @@ async function lookAround() {
   lookedAt = performance.now();
   const windows = await windowsAndGame();
   if (!windows) return;
-  if (framed && lookedAt - framed.at > 12_000) {
+  if (framed && !undecided && lookedAt - framed.at > 12_000) {
     const game = stillOpen(windows);
     framed = null;
     if (game) itIs(game);
@@ -406,6 +423,7 @@ function openGame(name) {
   if (name === state.game && name) return;
   update({ game: name, source: '' });
   latin = 0;
+  told = '';
   tongue = new Tongue(); // it may speak another language
   loadNames();
 }
