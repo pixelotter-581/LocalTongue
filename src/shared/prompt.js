@@ -96,12 +96,12 @@ export function readAnswer(answer, { speaker = '', to = '', prefix = '' } = {}) 
 }
 
 const FULL = { ',': '，', '!': '！', '?': '？', ';': '；', ':': '：', '(': '（', ')': '）' };
-/** Small repairs that models of this size need now and then. */
-export function tidy(text, target) {
-  let t = text.replace(/^["“「『]([^"“”「」『』]*)["”」』]$/u, '$1').replace(/\s*\n+\s*/g, ' ').trim();
+/** Small repairs that models of this size need now and then. rows: the text had several rows on purpose, and so may the translation. */
+export function tidy(text, target, rows = false) {
+  let t = text.replace(/^["“「『]([^"“”「」『』]*)["”」』]$/u, '$1').replace(/\s*\n+\s*/g, rows ? '\n' : ' ').trim();
   if (zhPrompt(target)) {
     // Half-width punctuation between Chinese characters looks wrong; numbers and Latin words keep theirs.
-    t = t.replace(/(?<=[\p{Script=Han}」』”])\s?([,!?;:()])\s?/gu, (_, p) => FULL[p]).replace(/(?<=\p{Script=Han})\.(?=\s|$)/gu, '。').replace(/\.{3,}|。{3,}/g, '……');
+    t = t.replace(/(?<=[\p{Script=Han}」』”]) ?([,!?;:()]) ?/gu, (_, p) => FULL[p]).replace(/(?<=\p{Script=Han})\.(?=\s|$)/gu, '。').replace(/\.{3,}|。{3,}/g, '……');
   }
   return t;
 }

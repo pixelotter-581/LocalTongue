@@ -77,6 +77,7 @@ ol:not(:empty) { display: block; }
 #lines li { padding: 8px 12px; border-radius: 8px; user-select: text; position: relative; }
 #lines li:hover { background: var(--hover); }
 #lines .who { font-size: 12.5px; font-weight: 600; color: var(--accent); }
+#lines .to, #lines .from { white-space: pre-line; } /* messages in rows of their own */
 #lines .to { font-size: 15.5px; line-height: 1.5; }
 #lines .from { font-size: 12.5px; color: var(--soft); }
 #lines li button { position: absolute; right: 8px; top: 6px; opacity: 0; } #lines li:hover button, #lines li button:focus-visible { opacity: 1; }

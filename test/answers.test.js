@@ -179,6 +179,26 @@ test('the first reading tells a pointer from letters and quotation marks', () =>
   assert.equal(wasPointer('« Non.', 'Non.', true), false);
 });
 
+test('what the frame takes in from around the box is no pointer', () => {
+  const image = { width: 600, height: 160, data: new Uint8ClampedArray(600 * 160 * 4) }, list = rows('Ash takes 5 damage.', 'Ash defends.', 'Mira casts Heal.').map((r) => ({ ...r, x: 80 }));
+  const paint = (x0, x1, y0, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) image.data.set([...c, 255], (y * 600 + x) * 4); };
+  paint(0, 600, 0, 160, DARK);
+  // Left of the border there is a light thing of the scene, at the height of the second row only.
+  paint(14, 17, 0, 160, [200, 210, 255]); paint(0, 14, list[1].y + 4, list[1].y + 28, [230, 190, 120]);
+  assert.equal(pointed(image, list), null);
+  assert.equal(answers(list, { image }), null);
+  // A hand inside the box still counts, and what is outside does not hide it.
+  paint(42, 66, list[2].y + 6, list[2].y + 26, [220, 40, 40]);
+  assert.equal(pointed(image, list), list[2]);
+  // The same scene around a box without a border
+  paint(14, 17, 0, 160, DARK); paint(42, 66, list[2].y, list[2].y + 32, DARK);
+  assert.equal(pointed(image, list), null);
+  // A small line in front of each answer is not the border: the hand stands left of it.
+  paint(0, 14, 0, 160, DARK); for (const r of list) paint(62, 65, r.y, r.y + r.h, [200, 210, 255]);
+  paint(30, 54, list[1].y + 6, list[1].y + 26, [220, 40, 40]);
+  assert.equal(pointed(image, list), list[1]);
+});
+
 test('arrows and hands point, bullets and hearts do not', () => {
   for (const [kind, points] of [['triangle', true], ['disc', false], ['dot', false]]) {
     const { image, list, sign } = board(['Stay here', 'Go home']);
@@ -323,4 +343,14 @@ test('a light in the scene that is read as a letter is no answer', () => {
   const dots = [{ text: 'Did you do it?', conf: 1, x: 28, y: 23, w: 190, h: 35, color: WHITE }, { text: 'Yes.', conf: 1, x: 60, y: 67, w: 60, h: 35, color: YELLOW }, { text: '……', conf: 0.95, x: 60, y: 125, w: 62, h: 8, color: WHITE }];
   assert.deepEqual(answers(dots)?.list.map((b) => b.text), ['Did you do it?', 'Yes.']);
   assert.deepEqual(answers([{ ...dots[1], text: '▶ Yes.', x: 30, w: 90 }, dots[2]])?.list.map((b) => b.mark + b.text), ['▶ Yes.']);
+});
+
+test('something bright beside a page of a novel does not make it a choice', () => {
+  const width = 1000, height = 420, image = { width, height, data: new Uint8ClampedArray(width * height * 4) }, page = ['Wait. Did you hear that?', 'I hear nothing. You have been awake for two days.', 'There it is again!', 'All right. Stay behind me.', 'How many? Three. One of them is limping.', 'The box. It has to be.', 'You would be surprised. Give me the rope.'];
+  for (let i = 0; i < width * height; i++) image.data.set([...DARK, 255], i * 4);
+  const light = (i) => { for (let y = 26 + i * 40; y < 46 + i * 40; y++) for (let x = 20; x < 40; x++) image.data.set([255, 170, 60, 255], (y * width + x) * 4); };
+  light(4);
+  assert.equal(answers(rows(...page), { image }), null);
+  assert.ok(answers(rows('What now?', ...page.slice(3, 6)), { image: { ...image, data: (() => { image.data.fill(20); light(2); return image.data; })() } }), 'three answers of two sentences each still are one');
+  assert.ok(answers(rows(...page.map((t, i) => [t, { fg: i === 2 ? YELLOW : WHITE }])), {}), 'one of them has another colour');
 });

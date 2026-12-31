@@ -23,6 +23,38 @@ test('a line, and a choice in which every answer has its own translation', async
   assert.equal(world.requests.length, length);
 });
 
+test('sentences that stay in the box while others come and go are translated once', async () => {
+  await start({}, [GAME, BROWSER]);
+  await on();
+  const moves = () => call('text', { type: 'typing', goesOn: false }), grows = () => call('text', { type: 'typing', goesOn: true });
+  appears('Come along, this way!');
+  assert.ok(await stands('Come along, this way!'));
+  await grows(); // the next one is typed below it
+  assert.equal(shown(), world.translate('Come along, this way!'));
+  appears('Come along, this way! Can you hear me?');
+  assert.ok(await stands('Come along, this way! Can you hear me?'));
+  await moves(); // the first one is pushed out
+  assert.equal(shown(), null);
+  appears('Can you hear me?');
+  assert.ok(await stands('Can you hear me?'));
+  await moves();
+  assert.equal(shown(), world.translate('Can you hear me?'), 'now it is known that this game moves its sentences, so the display does not blink');
+  const { length } = world.sent;
+  appears('Can you hear me? Here we are. Look!');
+  assert.ok(await stands('Can you hear me? Here we are. Look!'));
+  assert.ok(world.sent.slice(length).filter((m) => m.channel === 'dialogue').every((m) => m.data?.still), 'nothing fades in');
+  await moves();
+  assert.ok(shown());
+  assert.ok(await stands(null, 600), 'nothing has come back');
+  appears('Can you hear me? Here we are. Look!');
+  assert.ok(await stands('Can you hear me? Here we are. Look!'));
+  await vanishes();
+  assert.equal(shown(), null, 'the box is empty: at once');
+  assert.deepEqual(world.requests, ['Come along, this way!', 'Can you hear me?', 'Here we are. Look!']);
+  assert.deepEqual(translated(), world.requests, 'the list in the window has each of them once');
+  assert.ok(world.sent.every((m) => m.channel !== 'dialogue' || !m.data || m.data.text), 'never an empty box');
+});
+
 test('a corrected term shows as well in a choice that is opened again', async () => {
   vanishes();
   choice('', ['Buy the lamp', 'Leave the shop'], 0);

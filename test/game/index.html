@@ -27,7 +27,7 @@ let frames = 0, last = performance.now(), slow = 0, prev = performance.now();
   if (now - last > 1000) { document.getElementById('fps').textContent = `${frames} fps`; log('fps', { fps: Math.round((frames * 1000) / (now - last)), slow }); frames = 0; slow = 0; last = now; }
   requestAnimationFrame(draw);
 })(performance.now());
-ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, music, arrow, loop, delay, bounds, choice, tall }) => {
+ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, music, arrow, loop, delay, bounds, choice, tall, keep }) => {
   document.getElementById('box').className = style; document.getElementById('box').style.height = `${tall}px`;
   const b = document.getElementById('box').getBoundingClientRect();
   log('start', { box: { x: bounds.x + b.x, y: bounds.y + b.y, w: b.width, h: b.height }, scale: devicePixelRatio });
@@ -45,9 +45,11 @@ ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, 
     else await speak();
   }
   for (const l of lines) {
-    name.textContent = l.speaker ?? ''; text.textContent = '';
-    const chars = [...l.text];
-    for (let i = 0; i < chars.length; i += 2) { text.textContent = chars.slice(0, i + 2).join(''); await wait(2000 / speed); }
+    name.textContent = keep ? '' : l.speaker ?? '';
+    // With --rows every line gets a row below those before it, and the oldest one leaves, as in the message box of a battle.
+    const row = keep ? document.createElement('div') : text, chars = [...l.text];
+    if (keep) { if (text.childElementCount >= keep) text.firstElementChild.remove(); text.append(row); log('row', {}); } else text.textContent = '';
+    for (let i = 0; i < chars.length; i += 2) { row.textContent = chars.slice(0, i + 2).join(''); await wait(2000 / speed); }
     if (l.answers) {
       // Answers to choose from; the selection moves by itself from one to the next, as if somebody pressed the arrow keys.
       const list = document.createElement('div'), rows = l.answers.map((t, i) => Object.assign(document.createElement('div'), { className: 'answer', textContent: choice === 'number' ? `${i + 1}. ${t}` : t }));
@@ -57,7 +59,7 @@ ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, 
       for (let n = 1; n <= rows.length; n++) { rows[n - 1].classList.remove('chosen'); rows[n % rows.length].classList.add('chosen'); log('select', { n: n % rows.length }); await wait(1400); }
       continue;
     }
-    log('line', { text: l.text, speaker: l.speaker ?? '' });
+    log('line', { text: keep ? [...text.children].map((r) => r.textContent).join('\n') : l.text, speaker: keep ? '' : l.speaker ?? '' });
     if (arrow) document.getElementById('next').className = 'on';
     await wait(pause + l.text.length * 18);
     document.getElementById('next').className = '';

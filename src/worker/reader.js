@@ -2,8 +2,9 @@
 // the rows of text usually stand, and who has spoken. Used by the program and by scripts/replay.mjs alike.
 import { aims, alone, answers, earlyRows, loneSign, remember, wasPointer } from '../shared/answers.js';
 import { ink, onlyInk, share, textColors } from '../shared/image.js';
-import { colorDistance, describe, grown, SENTENCE, similarity } from '../shared/layout.js';
+import { colorDistance, describe, firstWord, grown, SENTENCE, similarity } from '../shared/layout.js';
 import { isButtonBar, isButtons, isYesOrNo } from '../shared/menu.js';
+import { letters, mayEnd } from '../shared/sentences.js';
 import { repair } from './ocr.js';
 
 const WELL_READ = 0.97;
@@ -241,20 +242,31 @@ export class BoxReader {
     }
     this.before = { recogniser: recogniser ?? (known || this.settled), image, lines };
     // Once more over the whole text: a word may go on in the next row.
-    return { ...found, centred: Boolean(found.text) && !found.answers && this.#centred(found, image.width), text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
+    const centred = Boolean(found.text) && !found.answers && this.#centred(found, image.width);
+    return { ...found, centred, rows: this.#rows(found.rows, centred, image.width), text: found.answers ? found.text : repair(found.text), width: image.width, height: image.height };
   }
 
   /**
    * Does the game centre its text? Rows of different length tell. If there is only one, the last text does that began at the same place or had the
    * same middle. With nothing to go by, a short row in the middle of the frame counts as centred.
    */
-  #centred({ text, spans }, width) {
-    const [first] = spans, near = (a, b) => Math.abs(a - b) < 0.35 * first.h, tells = (r) => near(r.x + r.w / 2, first.x + first.w / 2) - near(r.x, first.x);
+  #centred({ text, rows }, width) {
+    const [first] = rows, near = (a, b) => Math.abs(a - b) < 0.35 * first.h, tells = (r) => near(r.x + r.w / 2, first.x + first.w / 2) - near(r.x, first.x);
     this.begun = this.begun.filter((o) => !alike(o.text, text));
-    const told = Math.sign(spans.slice(1).reduce((n, r) => n + tells(r), 0)) || this.begun.map(tells).findLast(Boolean);
+    const told = Math.sign(rows.slice(1).reduce((n, r) => n + tells(r), 0)) || this.begun.map(tells).findLast(Boolean);
     this.begun = [...this.begun, { text, ...first }].slice(-8);
     const right = width - first.x - first.w;
-    return told ? told > 0 : spans.length === 1 && first.w < 0.6 * width && first.x > 0.15 * width && Math.abs(first.x - right) < 0.12 * width;
+    return told ? told > 0 : rows.length === 1 && first.w < 0.6 * width && first.x > 0.15 * width && Math.abs(first.x - right) < 0.12 * width;
+  }
+
+  /**
+   * Which rows begin anew on purpose? Where the first word would have fitted on the row before. If nothing longer has been seen here, rows that end before
+   * the middle of the frame have room.
+   */
+  #rows(rows, centred, width) {
+    const [first] = rows, middle = first && first.x + first.w / 2, reach = Math.max(this.#reach(rows), ...rows.map((r) => r.x + r.w)), usual = first && first.x + 0.6 * (width - 2 * first.x);
+    const widest = centred ? Math.max(2 * (reach - middle), 0.5 * width) : Math.max(reach, usual ?? 0), room = (r) => widest - (centred ? r.w : r.x + r.w);
+    return rows.map(({ x, y, w, h, text }, i) => ({ x, y, w, h, letters: letters(text), begins: i > 0 && room(rows[i - 1]) > 1.6 * firstWord(rows[i]) + 0.4 * h && mayEnd(rows[i - 1].text, text) }));
   }
 
   /** Keep the rows that have come furthest to the right, eight for every place where rows begin. What the frame cuts off is no text of the game. */

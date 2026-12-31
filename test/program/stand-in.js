@@ -103,7 +103,7 @@ export const state = () => world.sent.findLast((m) => m.channel === 'state')?.da
 const colour = (fg) => ({ fg, bg: [20, 20, 30], contrast: 200, spread: 2, tight: false }), WHITE = [240, 240, 240], YELLOW = [255, 214, 60];
 /** A text has been read in the frame. */
 export const appears = (text, { fg = WHITE, size = 24, ...more } = {}) => call('text', {
-  type: 'line', speaker: '', text, box: { x: 20, y: 20, w: text.length * 12, h: 30 }, nameBox: null, lineHeight: 30, size, rows: 1,
+  type: 'line', speaker: '', text, box: { x: 20, y: 20, w: text.length * 12, h: 30 }, nameBox: null, lineHeight: 30, size,
   colours: [colour(fg)], color: colour(fg), nameColor: colour(fg), conf: 0.99, width: 1536, height: 270, ms: 50, moving: false, ...more,
 });
 /** A question, if wished, and answers below it, one of which is selected. */

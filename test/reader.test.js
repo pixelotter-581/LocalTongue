@@ -338,3 +338,13 @@ test('whether a game centres its text shows by rows of different length, or by t
   assert.equal(await reads(row('How many?', 60, 60, 200)), false);
   assert.equal(await reads(row('I have not stayed behind anyone since I was twelve, not even once.', 60, 60, 1080)), false, 'as wide as the frame, but it begins where the others begin');
 });
+
+test('the reader tells which rows begin anew on purpose', async () => {
+  let lines = [];
+  const reader = new BoxReader({ async read() { return { lines, recogniser: 'main' }; }, async readIn() { return []; } });
+  const begins = async (...texts) => { lines = texts.map((t, i) => row(t, 60, 20 + 40 * i, t.length * 15, 30)); return (await reader.read(picture(20, 1200, 200))).rows?.map((r) => r.begins); };
+  assert.deepEqual(await begins('The slime attacks', 'Ash takes 5 damage', 'Ash defends'), [false, true, true], 'all of them short');
+  assert.deepEqual(await begins('Then at least keep your voice down. If they find us here, the', 'whole plan was for nothing.', 'Who is there?'), [false, false, true], 'a full row, then an early end');
+  assert.deepEqual(await begins('He gave the lamp to', 'Tom'), [false, false], 'a sentence does not end with "to"');
+  assert.deepEqual(await begins('The slime attacks', 'the old lamp'), [false, false], 'a small letter goes on');
+});

@@ -63,6 +63,8 @@ test('repairs punctuation and spots runaway answers', () => {
   assert.equal(tidy('我们太晚了,药效过去了!', 'zh'), '我们太晚了，药效过去了！');
   assert.equal(tidy('造成 1,200 点伤害', 'zh'), '造成 1,200 点伤害');
   assert.equal(tidy('“Готово!”', 'ru'), 'Готово!');
+  assert.equal(tidy('史莱姆攻击!\n灰受伤', 'zh', true), '史莱姆攻击！\n灰受伤', 'rows that the game has as well stay');
+  assert.equal(tidy('史莱姆攻击!\n灰受伤', 'zh'), '史莱姆攻击！灰受伤');
   assert.equal(broken('走走走走走走走走走走走走走走', 'Go'), true);
   assert.equal(broken('我们太晚了。', 'We are too late.'), false);
 });

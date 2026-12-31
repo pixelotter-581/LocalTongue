@@ -2,9 +2,10 @@
 // the newest line on screen never waits behind an old one.
 import { EventEmitter } from 'node:events';
 import { alreadyIn, script } from '../shared/languages.js';
-import { sameLine, similarity } from '../shared/layout.js';
+import { joinText, sameLine, SENTENCE, similarity } from '../shared/layout.js';
 import { isPlayer, menuWord, speakerWord } from '../shared/menu.js';
 import { broken, calls, dialogueMessages, GENDERED, NARRATOR, readAnswer, signs, singlePrompt, tidy, unwrap } from '../shared/prompt.js';
+import { behind, carryOver, paired, telling, units } from '../shared/sentences.js';
 
 // Always the likeliest word. The model card suggests drawing lots (temperature 0.7), but on 2,100 lines from games in five directions that was a little worse
 // (COMET-22 by 0.23, 95 % range 0.02 to 0.44; MetricX-24 by 0.05, 0.00 to 0.11).
@@ -41,7 +42,9 @@ export class Translator extends EventEmitter {
     this.source = ''; // the language of the game, once known
     this.cacheSize = cacheSize;
     this.cache = new Map();
+    this.turn = 0; // number of the newest text in the dialogue box
     this.reset();
+    this.#clearBox();
   }
 
   /** Forget the conversation, for example when another game starts. */
@@ -52,6 +55,7 @@ export class Translator extends EventEmitter {
     this.words = new Map(); // words that may be names, as spelled in the dialogue
     this.untranslated = new Set(); // names the model has left in Latin letters
     this.study?.abort();
+    this.stacks = false; // does this game let sentences move up in the box while others join them?
     this.game = game;
     this.names = names;
     this.terms = terms;
@@ -61,7 +65,21 @@ export class Translator extends EventEmitter {
   forget() { this.history = []; this.cast = null; }
 
   /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
-  corrected() { this.forget(); this.cache.clear(); }
+  corrected() { this.forget(); this.cache.clear(); this.#clearBox(); }
+
+  #clearBox() { this.leave(); this.standing = { speaker: '', list: [] }; }
+
+  /** Nobody waits any longer for the translation that is under way. */
+  leave() {
+    const { piece } = this;
+    this.piece = null;
+    if (!piece) return;
+    piece.stop.abort();
+    for (const p of piece.parts) p.of = null;
+  }
+
+  /** The text has gone from its place. Where a game only moves sentences up, most of them are back a moment later, so there the translation goes on. */
+  away() { this.moved = true; if (!this.stacks) this.leave(); }
 
   /** A small label is misread more easily than a whole line. If the same name has been seen in a likely spelling, use that. */
   #spelled(name) {
@@ -146,6 +164,7 @@ export class Translator extends EventEmitter {
       if (!this.history.some((h) => mentions(h.text, word))) return;
       // Only this word changes, so the engine has little to read again. The list at the top follows when the conversation starts over anyway: that takes two seconds, and a quick player's next line would have to wait.
       this.history = this.history.map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
+      for (const p of this.standing.list) p.out = p.out?.replaceAll(word, to);
       await this.prepare();
     } catch { /* another time */ } finally { if (this.study === stop) this.study = null; }
   }
@@ -162,7 +181,7 @@ export class Translator extends EventEmitter {
   }
 
   setTarget(target) {
-    if (target !== this.target) { this.target = target; this.reset(); }
+    if (target !== this.target) { this.target = target; this.reset(); this.#clearBox(); }
   }
 
   #key(kind, speaker, text) { return `${this.target}\u0001${kind}\u0001${speaker}\u0001${text}`; }
@@ -183,10 +202,68 @@ export class Translator extends EventEmitter {
   }
 
   /**
+   * What the dialogue box shows now. Sentences that stood there before keep their translation, and one that is under way is finished:
+   * some games let a new sentence join the others, or push the oldest one out. onText receives the translation of everything that stands there.
+   * rows: those of the game, see units(). Resolves to { text, speaker, name, ms }, or null if another text has come. Every translated piece is
+   * reported as a 'line' of its own.
+   */
+  async box({ text, rows, speaker = '', corrects = false, onText }) {
+    const turn = ++this.turn, started = performance.now(), before = this.standing;
+    speaker = this.#spelled(speaker);
+    const now = units(text, rows);
+    let list = carryOver(before.speaker === speaker ? before.list : [], now, corrects), stayed = list.filter((p) => before.list.includes(p));
+    if (this.moved && stayed.length < list.length && !telling(stayed.map((p) => p.text).join(' '))) { list = carryOver([], now); stayed = []; }
+    if (corrects) {
+      // What was translated in one piece is translated in one piece again if a letter in it was wrong.
+      const wrong = new Set(before.list.filter((p) => !list.includes(p)).map((p) => p.of));
+      list.forEach((p, i) => { if (wrong.has(p.of)) list[i] = { text: p.text, row: p.row, n: p.n }; });
+    }
+    this.standing = { speaker, list };
+    // The same text once more, after a look at a menu for example, says nothing about how the game does it.
+    if (this.moved && stayed.length && (stayed.length < list.length || list.length < before.list.length)) this.stacks = true;
+    this.moved = false;
+    if (this.piece && !list.some((p) => p.of === this.piece)) this.leave();
+    const everything = () => {
+      let all = '', running = null;
+      for (const p of list) if (p.out !== undefined || (p.of && p.of !== running)) all = behind(all, p.out ?? (running = p.of).now, this.target, p.row);
+      return all;
+    };
+    const show = () => { const all = turn === this.turn && everything(); if (all) onText?.(all, this.names.get(speaker)?.to || this.piece?.name || speaker); };
+    if (stayed.length) show();
+    for (let i; (i = list.findIndex((p) => p.out === undefined)) >= 0;) {
+      if (!list[i].of) { const end = list[i].alone ? i + 1 : list.findIndex((p, j) => j > i && (p.out !== undefined || p.of || p.alone)); this.#start(list.slice(i, end < 0 ? undefined : end), { speaker, corrects }); }
+      const piece = list[i].of;
+      piece.show = show;
+      if (!(await piece.done) || turn !== this.turn) return null;
+    }
+    return { text: everything(), speaker, name: this.names.get(speaker)?.to ?? speaker, same: list.every((p) => p.same), ms: performance.now() - started };
+  }
+
+  /** Translate these sentences in one go. */
+  #start(parts, { speaker, corrects }) {
+    const piece = this.piece = { parts, now: '', name: '', stop: new AbortController() }, original = parts.map((p) => p.text).reduce((a, b, i) => (parts[i].row && !SENTENCE.test(a) ? `${a}\n${b}` : joinText(a, b)));
+    for (const p of parts) p.of = piece;
+    piece.done = this.line({ text: original, speaker, corrects, signal: piece.stop.signal, onText: (now, name) => { Object.assign(piece, { now, name }); piece.show?.(); } }).then((got) => {
+      if (!got) return false;
+      const alone = () => { for (const p of parts) Object.assign(p, { of: null, alone: true }); return true; };
+      if (got.lost) return alone();
+      const each = paired(parts.map((p) => p.text), got.text), { list } = this.standing, here = list.filter((p) => p.of === piece);
+      if (!got.same && !parts[0].listed) this.emit('line', { original, corrects, ...got });
+      if (each) { parts.forEach((p, i) => Object.assign(p, { out: each[i], same: got.same })); return true; }
+      // Nothing tells which part of the translation belongs to which sentence, so from now on they are one. Unless some have gone meanwhile.
+      if (here.length < parts.length) { for (const p of parts) p.listed = true; return alone(); }
+      list.splice(list.indexOf(here[0]), here.length, { text: original, row: here[0].row, n: parts.length, of: piece, out: got.text, same: got.same });
+      return true;
+    }).finally(() => { if (this.piece === piece) this.piece = null; });
+    // After a failure the next text that contains them tries again.
+    piece.done.catch(() => { for (const p of parts) p.of = null; });
+  }
+
+  /**
    * Translate one line of dialogue. onText receives the growing translation. With corrects, the text is a better
    * reading of the line before and takes its place in the conversation. Without said, the line does not become part of it.
    * heard: it was spoken, so nobody knows by whom; in a text without a name it is the main character.
-   * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled.
+   * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled, or { lost: true } if of several messages below each other fewer have come back.
    */
   async line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
     const started = performance.now();
@@ -207,14 +284,14 @@ export class Translator extends EventEmitter {
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };
     }
     const { messages, prefix } = this.#script({ text, speaker, to, heard });
-    const firstName = speaker && !prefix;
+    const firstName = speaker && !prefix, rows = text.includes('\n');
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
     try {
       for await (const piece of this.engine.stream(messages, { ...SAMPLING, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
         answer += piece;
         const now = shown();
-        if (now.text) onText?.(left + tidy(now.text, this.target), this.names.get(speaker)?.to || now.name || speaker);
+        if (now.text) onText?.(left + tidy(now.text, this.target, rows), this.names.get(speaker)?.to || now.name || speaker);
       }
     } catch (e) {
       if (signal?.aborted) return null;
@@ -222,7 +299,8 @@ export class Translator extends EventEmitter {
     }
     if (signal?.aborted) return null;
     let { text: out, name } = shown();
-    out = tidy(out, this.target);
+    out = tidy(out, this.target, rows);
+    if (rows && !SENTENCE.test(text) && out.split('\n').length < text.split('\n').length) return { lost: true };
     const confused = broken(out, text);
     if (confused || this.#echo(text, out)) {
       // Once more without context. A confused conversation tends to stay confused, so that one starts afresh.

@@ -112,10 +112,19 @@ async function warmUp() {
 let current = null; // { id, stop, event } of the line being shown
 let lineId = 0;
 
-function clearDialogue() {
+let leaving = null;
+/**
+ * @param {boolean} [away]  the text has gone from its place; some of it may come back in another one
+ * @param {boolean} [empty]  nothing else has come there
+ */
+function clearDialogue(away = false, empty = false) {
   current?.stop.abort();
+  if (away) translator.away(); else translator.leave();
   current = null;
-  dialogueOverlay.send('dialogue', null);
+  clearTimeout(leaving);
+  // Where a game moves its sentences up, most of them are read again in a moment. Until then the display stays as it is, or it would blink every time.
+  if (away && !empty && translator.stacks) leaving = setTimeout(() => { if (!current?.seen) dialogueOverlay.send('dialogue', null); }, 250);
+  else dialogueOverlay.send('dialogue', null);
 }
 
 async function onText(event) {
@@ -123,7 +132,7 @@ async function onText(event) {
   if (event.type !== 'line') {
     // The game goes on typing after it: this translation stays in its place, or is finished, until more than that is ready.
     if (event.goesOn && current) { current.goesOn = true; timing('goes on'); return; }
-    timing('away'); clearDialogue(); return;
+    timing('away'); clearDialogue(true, event.type === 'clear'); return;
   }
   timing('settled', { text: event.text, ocr: Math.round(event.ms) });
   if (event.answers && !event.corrects && current?.event.answers && !current.failed && sameChoice(current.event.answers, event.answers)) {
@@ -158,14 +167,13 @@ async function onText(event) {
   noteSource(event.text);
   const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } me.text = text; drawDialogue(me, text, name); };
   try {
-    if (event.answers) { await showAnswers(me); return; }
-    const out = await translator.line({ text: event.text, speaker: event.speaker, corrects: event.corrects, signal: me.stop.signal, onText: !before ? show : event.corrects ? undefined : (text, name) => { if (text.length > (before.text?.length ?? 0)) show(text, name); } });
+    if (event.answers) { translator.leave(); await showAnswers(me); return; }
+    const out = await translator.box({ text: event.text, rows: event.rows, speaker: event.speaker, corrects: event.corrects, onText: !before ? show : event.corrects ? undefined : (text, name) => { if (text.length > (before.text?.length ?? 0)) show(text, name); } });
     if (!out || current !== me) return;
     me.done = true;
-    timing('translated', { text: out.text, ms: Math.round(out.ms), cached: out.cached });
+    timing('translated', { text: out.text, ms: Math.round(out.ms) });
     if (out.same) { dialogueOverlay.send('dialogue', null); return; }
     show(out.text, out.name);
-    addToTranscript({ kind: 'text', speaker: out.speaker, name: out.name, original: event.text, text: out.text, ms: out.ms }, event.corrects);
     translator.learnMentioned();
   } catch (e) { me.failed = true; failed(e); }
 }
@@ -267,7 +275,7 @@ async function drawDialogue(me, text, name) {
   // "Mara: Wait." has the name in the row itself, and so does the translation.
   if (name && !event.nameBox && !event.answers) text = `${name}${colon(lang)}${text}`;
   dialogueOverlay.send('dialogue', {
-    id: me.id, still: Boolean(me.before), text, name, centred: event.centred, moving: event.moving, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
+    id: me.id, still: Boolean(me.before) || dialogueOverlay.filled, text, name, centred: event.centred, moving: event.moving, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
     patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang,
   });
@@ -456,6 +464,7 @@ function saveGame() {
   settings.set({ games });
 }
 translator.on('name', () => { saveGame(); sendNames(); });
+translator.on('line', ({ original, speaker, name, text, ms, corrects }) => addToTranscript({ kind: 'text', speaker, name, original, text, ms }, corrects));
 
 /** Names or terms have been changed by hand. */
 function corrected() {

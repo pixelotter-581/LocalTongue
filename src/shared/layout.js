@@ -13,7 +13,7 @@ export function joinText(a, b) {
   return isCjk(a.at(-1)) && isCjk(b[0]) ? a + b : `${a} ${b}`;
 }
 
-const union = (a, b) => {
+export const union = (a, b) => {
   const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
   return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
 };
@@ -143,7 +143,7 @@ export function readDialogue(lines, known) {
   const box = rows.length ? rows.reduce(union) : null;
   const lineHeight = middleOf(rows.map((r) => r.h));
   const color = rows.filter((r) => r.color?.contrast > 25).sort((a, b) => b.w - a.w)[0]?.color; // not that of the name, which may be longer than "Wait."
-  return { speaker, text, box, nameBox: nameRow ? { x: nameRow.x, y: nameRow.y, w: nameRow.w, h: nameRow.h } : null, lineHeight, size: typeOf(rows), nameSize: nameRow?.size, color, spans: rows.map(({ x, w, h }) => ({ x, w, h })) };
+  return { speaker, text, box, nameBox: nameRow ? { x: nameRow.x, y: nameRow.y, w: nameRow.w, h: nameRow.h } : null, lineHeight, size: typeOf(rows), nameSize: nameRow?.size, color, rows: rows.map(({ x, y, w, h, text: own }) => ({ x, y, w, h, text: own })) };
 }
 
 /** Everything the watcher and the display need to know about a dialogue box that has just been read. known: who has spoken before. */
@@ -349,19 +349,46 @@ export function similarity(a, b) {
   return 1 - row[n] / Math.max(m, n);
 }
 
-/** Is b the line a, only further typed out? */
-export const grown = (a, b) => b.length > a.length + 1 && similarity(a.slice(0, -1), b.slice(0, a.length - 1)) >= 0.94 && /[\p{L}\p{N}]/u.test(b.slice(a.length));
+const letters = (s) => s.replace(/[^\p{L}\p{N}]/gu, '');
+/**
+ * Is b the line a, only further typed out? Only letters after those of a count: another reading may well find a space or a dash more.
+ * The last letter of a may have been drawn only halfway.
+ */
+export function grown(a, b) {
+  if (b.length <= a.length + 1) return false;
+  const p = letters(a), q = letters(b), m = Math.max(0, p.length - 1), most = Math.floor(0.06 * m);
+  // How much does p differ from what q begins with, for each length of that? As in similarity, but no more than `most` counts: a narrow band of the table is enough.
+  const row = Uint32Array.from({ length: q.length + 1 }, (_, j) => (j <= most ? j : 1e9));
+  for (let i = 1; i <= m; i++) {
+    const from = Math.max(1, i - most), to = Math.min(q.length, i + most), c = p.charCodeAt(i - 1);
+    let corner = row[from - 1], left = from === 1 ? i : 1e9;
+    row[from - 1] = left;
+    for (let j = from; j <= to; j++) {
+      const up = row[j];
+      let v = q.charCodeAt(j - 1) === c ? corner : corner + 1;
+      if (up + 1 < v) v = up + 1;
+      if (left + 1 < v) v = left + 1;
+      corner = up;
+      row[j] = left = v;
+    }
+  }
+  let end = 0;
+  for (let j = 1; j <= Math.min(q.length, m + most); j++) if (row[j] <= row[end]) end = j;
+  return row[end] <= most && q.length > end + (p.length - m);
+}
 
 const numbers = (s) => s.match(/\d+/g) ?? [];
 /** A speck in the picture is easily read as a lone digit or sign at either end. */
 const core = (s) => s.replace(/^\s*[^\p{L}]{1,2}\s+(?=\p{L})|\s+[^\p{L}]{1,2}\s*$/gu, '');
-/** One, two or three dots: that changes from one reading to the next. */
-const evenDots = (s) => s.replace(/[.…・。]+/gu, '.');
+/** One, two or three dots: that changes from one reading to the next. In front of the first word they are sometimes overlooked altogether. */
+const evenDots = (s) => s.replace(/[.…・。]+/gu, '.').replace(/^[\s.]+(?=[\p{L}\p{N}])/u, '');
 /** The same text with only a lone sign or digit more at one end. */
 export const onlySpeck = (a, b) => core(b) === a || core(b) === core(a);
 /** Two readings of one and the same line may differ in a letter, but not in a number. */
 export function sameLine(a, b) {
-  if (a === b || evenDots(a) === evenDots(b)) return true;
+  if (a === b) return true;
+  [a, b] = [a, b].map(evenDots);
+  if (a === b) return true;
   const same = (p, q) => p.length > 6 && q.length > 6 && similarity(p, q) >= 0.94 && numbers(p).join() === numbers(q).join();
   // Only one of the two may have the speck: "5 coins" and "6 coins" are different lines.
   return same(a, b) || (a.length > 16 && b.length > 16 && (same(core(a), b) || same(a, core(b))));

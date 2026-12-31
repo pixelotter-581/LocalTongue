@@ -7,6 +7,7 @@
 import { colorDistance, firstWord, goesOn, isCjk, joinText, mergeRows, PARTICLE, present, SENTENCE, similarity, splitSpeaker, withoutSigns } from './layout.js';
 import { share } from './image.js';
 import { isMenuWord } from './menu.js';
+import { sentences } from './sentences.js';
 
 const ARROW = /^[►▶▷▸❯❱→☞>]+\s*(?=[^\s>])/u;
 const NUMBER = /^(?:[(（[［]\s?([\d０-９]{1,2})\s?[)）\]］]|([\d０-９]{1,2})\s?[.．:：)）、]|([\d０-９]{1,2})\s[-–—](?=\s))\s*(?=\S)/u;
@@ -99,6 +100,24 @@ function columns({ data, width, height }, { y, h, color: { bg } }, x0, x1) {
 }
 
 /**
+ * A frame drawn by hand takes in a little of what lies around the box: some of the scene, then the border. Where does the inside begin, for each of the rows?
+ * list: how much stands out in every column from the left edge of the picture, row by row
+ */
+function insides({ data, width }, list, rows) {
+  const down = [...rows].sort((a, b) => a.y - b.y);
+  // A border runs on between the rows. A small line in front of each answer does not.
+  const runsOn = (x) => down.every((r, k) => {
+    const from = Math.round(r.y + r.h), to = k + 1 < down.length ? Math.round(down[k + 1].y) : from;
+    let n = 0;
+    for (let y = from; y < to; y++) { const i = (y * width + x) * 4; if ([0, 1, 2].some((c) => Math.abs(data[i + c] - r.color.bg[c]) > 48)) n++; }
+    return n >= 0.6 * (to - from);
+  });
+  let border = -1;
+  if (rows.length > 1) for (let x = 0; x < Math.min(...list.map((n) => n.length)); x++) if (list.every((n, k) => n[x] > 0.6 * rows[k].h) && runsOn(x)) border = x;
+  return list.map((n) => { let x = border + 1; while (x < n.length && n[x]) x++; return x; });
+}
+
+/**
  * A pointer that stands close to the text is found as a part of its row. That row then begins further to the left than the one above or below it, and
  * just before the place where those begin there is a gap in the picture. Returns such rows, each with the place x where its text may really begin.
  * A bracket such as 「 stands in the right half of its place, so a row that opens with one says nothing about where the others begin.
@@ -165,7 +184,8 @@ export function aims({ data, width, height }, row) {
 /** Does the sign stand in front of this row only? Where others have one as well, they are bullets. rows: the first text of every row */
 export function alone(image, row, rows) {
   // What stands close to the text, without the edge of the box, which runs on above and below the row.
-  const sign = (r) => { const x1 = Math.round(r.x), full = 0.8 * r.h; return columns(image, r, Math.max(0, Math.round(r.x - 1.7 * r.h)), x1).n.reduce((sum, v) => (v < full ? sum + v : sum), 0) / (r.h * r.h); };
+  const firsts = [row, ...rows.filter((o) => o !== row && !level(o, row))], all = firsts.map((r) => columns(image, r, 0, Math.max(0, Math.round(r.x))).n), inner = insides(image, all, firsts);
+  const sign = (r) => { const k = firsts.indexOf(r), from = Math.max(inner[k], Math.round(r.x - 1.7 * r.h)), full = 0.8 * r.h; return all[k].reduce((sum, v, x) => (x >= from && v < full ? sum + v : sum), 0) / (r.h * r.h); };
   const own = sign(row);
   // A question may begin further to the left. If a sign was read there, it has one, too.
   return rows.every((o) => o === row || level(o, row) || (o.x < row.x - 0.45 * row.h ? !/^[^\p{L}\p{N}\s"'“”„«»‘’‚「」『』(（\[【<《¿¡.…。、-]\s*\S/u.test(o.text) : sign(o) < Math.max(0.012, 0.25 * own)));
@@ -235,7 +255,8 @@ export function pointed(image, rows) {
     return sum / (r.h * r.h) > 0.05 ? sum : 0;
   };
   // A column in which something stands in front of several rows belongs to the edge of the box. The rest is measured in squares as high as the row.
-  const mine = rows.map((r, k) => (before[k].reduce((sum, n, x) => (n && x > r.x - 2.4 * r.h && !before.some((o, j) => j !== k && o[x]) ? sum + n : sum), 0) + inside(r)) / (r.h * r.h)), most = Math.max(...mine);
+  const inner = insides(image, before, rows);
+  const mine = rows.map((r, k) => (before[k].reduce((sum, n, x) => (n && x >= inner[k] && x > r.x - 2.4 * r.h && !before.some((o, j) => j !== k && o[x]) ? sum + n : sum), 0) + inside(r)) / (r.h * r.h)), most = Math.max(...mine);
   const one = most > 0.018 && mine.filter((m) => m > 0.25 * most).length === 1 ? rows[mine.indexOf(most)] : null;
   return one && alone(image, one, rows) ? one : null;
 }
@@ -279,7 +300,9 @@ export function answers(lines, { known = new Set(), image, before, pointer: line
   // What shows that there is a choice?
   let sure = counted ? numbers : arrow ? [arrow] : [], selected = arrow, coloured = [];
   if (!sure.length && texts.length > 1) {
-    pointer ??= image && line !== false ? pointed(image, texts) : null;
+    // On a page of a novel, where most rows hold several sentences, something bright beside one of them belongs to the scene.
+    const page = texts.length > 5 && 2 * texts.filter((r) => sentences(r.text).length > 1).length >= texts.length;
+    pointer ??= image && line !== false && !page ? pointed(image, texts) : null;
     // In front of the first row there may also be a bullet, an asterisk or an ornament. "* You found a key." with the next sentence below is no choice.
     if (pointer && pointer === texts[0] && (ornament(pointer) || !(texts.every((r) => brief(r.text)) || line?.aimed || aims(image, pointer) || before?.choice === said(texts)))) pointer = null;
     const other = pointer ? null : odd(texts);
