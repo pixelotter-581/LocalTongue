@@ -2,8 +2,13 @@
 // pictures and sound go to the background worker and are forgotten.
 import { Ground } from '../shared/backdrop.js';
 import { Watcher } from '../shared/watch.js';
+import { cut } from './cut.js';
 
-const TICK = 60; // ms between looks at the framed area
+const TICK = 30; // ms, the beat at which the watcher decides when nothing new comes
+const APART = 55; // ms between two pictures at least: the watcher compares each with the one before
+// Windows keeps two pictures of the screen in a queue, and the browser engine takes the older one. So a picture is about two intervals old when it
+// arrives: 150 to 180 ms at 15 pictures a second, 85 ms at 30.
+const RATE = 30;
 
 let port;
 const waiting = new Map();
@@ -58,7 +63,7 @@ function apply(next) {
     if (!stream && (wantVideo || wantAudio)) await start(wantVideo, wantAudio);
     if (stream && !wantAudio) stopAudio();
     if (stream && !wantVideo) stopVideo();
-    if (wantVideo) { watch(next.watch); timer ??= setInterval(tick, TICK); } else { clearInterval(timer); timer = null; place = ''; } // what still stands there afterwards is to be translated again
+    if (wantVideo) { watch(next.watch); timer ??= setInterval(look, TICK); } else { clearInterval(timer); timer = null; place = ''; } // what still stands there afterwards is to be translated again
   });
   return applying;
 }
@@ -66,7 +71,7 @@ function apply(next) {
 async function start(video, sound) {
   // The browser engine only hands out sound together with a picture; without need the picture is dropped again.
   stream = await navigator.mediaDevices.getDisplayMedia({
-    video: { frameRate: { max: video ? 15 : 1 }, width: { max: 7680 }, height: { max: 4320 } },
+    video: { frameRate: { max: video ? RATE : 1 }, width: { max: 7680 }, height: { max: 4320 } },
     audio: sound ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false,
   });
   // Ended by Windows, not by us: the display or the sound output is gone, or its driver was renewed.
@@ -86,6 +91,7 @@ async function pump(r) {
     latest?.close();
     latest = value;
     fresh = true;
+    if (timer) setTimeout(look, Math.max(0, APART - (performance.now() - lookedAt))); // not only at the next beat
   }
 }
 
@@ -132,18 +138,6 @@ function stop() {
   stream = null;
 }
 
-const canvas = new OffscreenCanvas(8, 8);
-const pen = canvas.getContext('2d', { willReadFrequently: true });
-
-/** The framed part of the newest picture, in the screen's own pixels. */
-function crop(frame, r) {
-  const W = frame.displayWidth, H = frame.displayHeight;
-  const w = Math.max(8, Math.round(r.w * W)), h = Math.max(8, Math.round(r.h * H));
-  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-  pen.drawImage(frame, Math.round(r.x * W), Math.round(r.y * H), w, h, 0, 0, w, h);
-  return pen.getImageData(0, 0, w, h);
-}
-
 const read = (image, recogniser, afresh) => new Promise((resolve) => {
   const id = nextId++;
   waiting.set(id, resolve);
@@ -153,20 +147,25 @@ const read = (image, recogniser, afresh) => new Promise((resolve) => {
 });
 
 let watched = null, place = '';
-const ground = new Ground();
+let ground = new Ground(), draft = new Ground(), ready = null;
 let serial = 0; // tells which line a picture of the ground belongs to
+/** A bar or a button fills itself. Everything else gets the game's own picture without the letters. */
+const groupsOf = (event) => (event.answers ? event.answers.map((a) => ({ texts: a.color.tight ? null : [a], tall: a.lineHeight, plain: a.color.spread < 3 }))
+  : [{ texts: [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], tall: event.lineHeight }]);
 const watcher = new Watcher({
   async read(image, afresh) {
     const { found, ms } = await read(image, watched.recogniser, afresh);
     return found && { ...found, ms, image };
   },
+  // The picture takes some 25 ms, and the watcher still waits whether more is being typed.
+  prepare(found) { ready = { image: found.image, patches: draft.begin(found.image, groupsOf(found), watcher.moving) }; },
   emit({ image, ...event }) {
     if (event.type === 'line') {
       event.serial = ++serial;
-      // A bar or a button fills itself. Everything else gets the game's own picture without the letters.
-      const groups = event.answers ? event.answers.map((a) => ({ texts: a.color.tight ? null : [a], tall: a.lineHeight, plain: a.color.spread < 3 }))
-        : [{ texts: [{ ...event.box, color: event.color }, ...(event.nameBox ? [{ ...event.nameBox, color: event.nameColor }] : [])], tall: event.lineHeight }];
-      const patches = ground.begin(image, groups, event.moving);
+      const done = ready?.image === image && ready;
+      if (done) [ground, draft] = [draft, ground];
+      ready = null;
+      const patches = done ? done.patches : ground.begin(image, groupsOf(event), event.moving);
       if (event.answers) event.answers = event.answers.map((a, i) => ({ ...a, patch: patches[i] })); else [event.patch] = patches;
     } else if (!event.goesOn) ground.end();
     window.lt.call('text', event);
@@ -180,14 +179,24 @@ function watch(next) {
   watched = next;
 }
 
-let skipped = false;
-function tick() {
-  if (watcher.quiet && (skipped = !skipped)) return;
-  const image = fresh && latest ? crop(latest, watched.region) : null;
-  fresh = false;
+let lookedAt = 0, cutting = false, missed = 0;
+/** One picture may be lost while the display changes. Only if none can be had any more, the player is told. */
+const look = () => tick().then((seen) => { if (seen) missed = 0; }, (e) => { if (++missed === 20) fail(e); });
+async function tick() {
+  if (cutting) return;
+  let image = null;
+  if (fresh && latest && performance.now() - lookedAt >= APART) {
+    const at = place;
+    fresh = false;
+    lookedAt = performance.now();
+    cutting = true;
+    try { image = await cut(latest, watched.region); } finally { cutting = false; }
+    if (place !== at) return; // the frame has been moved meanwhile
+  }
   watcher.tick(image).catch(fail);
   const patches = image && ground.next(image);
   if (patches) window.lt.call('ground', { serial, patches });
+  return Boolean(image);
 }
 /** For looking in from outside while testing. */
 window.report = () => ({ port: Boolean(port), state, tracks: stream?.getTracks().map((x) => `${x.kind} ${x.readyState}`), latest: latest && [latest.displayWidth, latest.displayHeight], output, attempts, last: watcher.sent?.text, busy: watcher.busy, moved: Math.round(performance.now() - watcher.movedAt), waiting: waiting.size, timer: Boolean(timer) });
