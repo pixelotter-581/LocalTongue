@@ -106,10 +106,10 @@ export const appears = (text, { fg = WHITE, size = 24, ...more } = {}) => call('
   type: 'line', speaker: '', text, box: { x: 20, y: 20, w: text.length * 12, h: 30 }, nameBox: null, lineHeight: 30, size,
   colours: [colour(fg)], color: colour(fg), nameColor: colour(fg), conf: 0.99, width: 1536, height: 270, ms: 50, moving: false, ...more,
 });
-/** A question, if wished, and answers below it, one of which is selected. */
-export const choice = (question, answers, selected) => {
-  const list = [...(question ? [question] : []), ...answers], from = list.length - answers.length;
-  return appears(list.join('\n'), { looks: [], answers: list.map((text, i) => ({ x: 20, y: 20 + i * 40, w: text.length * 12, h: 30, text, lineHeight: 30, size: 24, lines: 1, color: colour(i === from + selected ? YELLOW : WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: false, said: i < from })) });
+/** A question, if wished, and answers below it, one of which is selected; above them the name of whoever asks. */
+export const choice = (question, answers, selected, speaker = '') => {
+  const list = [...(question ? [question] : []), ...answers], from = list.length - answers.length, name = { x: 20, y: 0, w: 60, h: 20, text: speaker, lineHeight: 20, size: 16, lines: 1, color: colour(WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: true, said: false };
+  return appears(list.join('\n'), { looks: [], speaker, answers: [...(speaker ? [name] : []), ...list.map((text, i) => ({ x: 20, y: 20 + i * 40, w: text.length * 12, h: 30, text, lineHeight: 30, size: 24, lines: 1, color: colour(i === from + selected ? YELLOW : WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: false, said: i < from }))] });
 };
 /** The player presses Alt+1 and draws the frame. */
 export async function frames() {

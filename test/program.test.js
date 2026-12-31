@@ -23,6 +23,17 @@ test('a line, and a choice in which every answer has its own translation', async
   assert.equal(world.requests.length, length);
 });
 
+test('all answers stay on display while the name above them is corrected', async () => {
+  await start({}, [GAME, BROWSER]);
+  await on();
+  choice('Do you want to save?', ['Of course', 'Not now'], 0, 'Tim');
+  assert.ok(await until(() => shown()?.length === 4), JSON.stringify(shown()));
+  const { length } = world.sent;
+  choice('Do you want to save?', ['Of course', 'Not now'], 0, 'Old Man');
+  assert.ok(await until(() => shown()?.[0].includes('Old')), JSON.stringify(shown()));
+  assert.deepEqual(world.sent.slice(length).filter((m) => ['answers', 'dialogue'].includes(m.channel)).map((m) => m.data?.blocks?.length), [4], 'nothing goes away in between');
+});
+
 test('sentences that stay in the box while others come and go are translated once', async () => {
   await start({}, [GAME, BROWSER]);
   await on();

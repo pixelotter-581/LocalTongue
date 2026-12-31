@@ -1,7 +1,7 @@
 // Plays recorded pictures of a dialogue box to the watcher and the text reader, and compares what they report
 // with what was really shown. Gives the same result every time, so changes can be compared.
 //   electron test/game --style=paper --arrow=yes --log=FOLDER/log.jsonl --record=FOLDER
-//   node scripts/replay.mjs FOLDER... [--verbose]
+//   node scripts/replay.mjs FOLDER... [--verbose] [--reading=120]     how many ms a reading is taken to last; some faults only show with others
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
@@ -11,7 +11,7 @@ import { BoxReader } from '../src/worker/reader.js';
 import { sameLine, similarity } from '../src/shared/layout.js';
 import { Watcher } from '../src/shared/watch.js';
 
-const READING = 120; // ms that a reading is taken to last
+const READING = Number(process.argv.find((a) => a.startsWith('--reading='))?.slice(10) ?? 120);
 const folders = process.argv.slice(2).filter((a) => !a.startsWith('--')), verbose = process.argv.includes('--verbose');
 const ocr = new Ocr(ort, new URL('../models/ocr', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1'), { threads: 2 });
 const settled = () => new Promise((r) => setImmediate(r));
@@ -19,7 +19,7 @@ const settled = () => new Promise((r) => setImmediate(r));
 async function replay(dir) {
   const names = (await readdir(dir)).filter((f) => f.endsWith('.z')).sort();
   const all = (await readFile(path.join(dir, 'log.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l)), log = all.filter((e) => e.name === 'line'), selected = all.filter((e) => e.name === 'select');
-  let now = 0, waiting = null, reads = 0, again = 0, looks = 0, skipped = false;
+  let now = 0, waiting = null, reads = 0, again = 0, looks = 0;
   const reader = new BoxReader(ocr);
   const events = [];
   const watcher = new Watcher({
@@ -40,7 +40,6 @@ async function replay(dir) {
       resolve(found);
       await settled();
     }
-    if (watcher.quiet && (skipped = !skipped)) continue; // as in src/capture/capture.js
     looks++;
     const data = new Uint8ClampedArray(inflateRawSync(await readFile(path.join(dir, name))));
     watcher.tick({ width: w, height: h, data });

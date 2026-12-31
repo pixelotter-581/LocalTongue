@@ -386,6 +386,45 @@ export function ink(img, colours, w, h) {
   return out;
 }
 
+const ACROSS = 2, DOWN = 3, STEP = 60; // pixels between samples; step in one of the three colours, 0..255, that makes an edge
+/**
+ * Letters of any colour have many strong edges that stay where they are. Those of a scene that moves wander, and where it is even there are none.
+ * Follows the edges from picture to picture.
+ */
+export class Edges {
+  /** @param {{ data, width, height }} image  the next picture of the same place */
+  look(image) {
+    const now = Edges.#of(image);
+    if (this.sign?.length !== now.length) Object.assign(this, { sign: now, age: new Uint8Array(now.length), width: image.width, height: image.height });
+    else {
+      const { sign, age } = this;
+      for (let i = 0; i < now.length; i++) age[i] = now[i] && now[i] === sign[i] ? Math.min(255, age[i] + 1) : 0;
+      this.sign = now;
+    }
+  }
+
+  /** For each sample: does the colour that changes most get brighter (1) or darker (-1) here from left to right, or does none change much (0)? */
+  static #of({ data, width, height }) {
+    const w = Math.max(1, Math.floor(width / ACROSS) - 1), h = Math.ceil(height / DOWN), out = new Int8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      let i = y * DOWN * width * 4;
+      for (let x = 0, o = y * w; x < w; x++, o++, i += ACROSS * 4) {
+        const r = data[i + ACROSS * 4] - data[i], g = data[i + ACROSS * 4 + 1] - data[i + 1], b = data[i + ACROSS * 4 + 2] - data[i + 2];
+        const up = Math.max(r, g, b), down = -Math.min(r, g, b);
+        if (up > STEP || down > STEP) out[o] = up > down ? 1 : -1;
+      }
+    }
+    return out;
+  }
+
+  /** How many edges are there in each square of this size: those that have been there for so many pictures, or all of an earlier picture (its `sign`)?  Returns { count, full }; full: samples in a square. */
+  squares(size, since, sign = this.sign) {
+    const sw = Math.max(1, Math.floor(this.width / ACROSS) - 1), sh = Math.ceil(this.height / DOWN), a = Math.max(1, Math.round(size / ACROSS)), b = Math.max(1, Math.round(size / 2 / DOWN)), w = Math.ceil(sw / a), count = new Uint16Array(w * Math.ceil(sh / b));
+    for (let y = 0; y < sh; y++) for (let x = 0, row = Math.floor(y / b) * w; x < sw; x++) if (sign[y * sw + x] && (!since || this.age[y * sw + x] >= since)) count[row + Math.floor(x / a)]++;
+    return { count, full: a * b };
+  }
+}
+
 /** The picture with nothing in it but what has the colour of the text: light letters on an even dark ground. */
 export function onlyInk({ data, width, height }, colours) {
   const out = new Uint8ClampedArray(data.length).fill(255);
@@ -418,7 +457,13 @@ export function sameLetters(a, b, box, color) {
       if (is(a.data, i) !== is(b.data, i)) other[c]++;
     }
   }
-  return other.every((n, c) => n <= all[c] * 0.09);
+  if (other.some((n, c) => n > all[c] * 0.09)) return false;
+  // A full stop that has joined them is far too small for that. Is there more behind the last letter than before?
+  const right = Math.min(a.width, Math.ceil(x1 + 0.3 * box.h)), inked = (p, x) => { let n = 0; for (let y = y0; y < y1; y++) if (is(p.data, (y * a.width + x) * 4)) n++; return n; };
+  let end = right, more = 0;
+  while (end > x0 && inked(a, end - 1) < 2) end--;
+  for (let x = end + 1; x < right; x++) more += inked(b, x) - inked(a, x);
+  return more < 2;
 }
 
 /** Stricter, and without knowing the colour of the text, which is hard to measure on two thin letters: has hardly a pixel changed? */

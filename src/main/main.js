@@ -142,8 +142,9 @@ async function onText(event) {
     if (current.seen) await drawAnswers(current);
     return;
   }
-  // A second look at the same line: what is shown stays until the better translation is complete.
-  const before = current?.seen && (current.goesOn || (event.corrects && current.done)) ? { text: current.text, out: current.out } : null;
+  // A second look at the same line, or only the name above the answers was wrong: what is shown stays until the better translation is complete.
+  const renamed = event.answers && current?.event.answers && sameChoice(...[current.event, event].map((e) => e.answers.filter((a) => !a.name)));
+  const before = current?.seen && (current.goesOn || renamed || (event.corrects && current.done)) ? { text: current.text, out: current.out } : null;
   current?.stop.abort();
   const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now(), before };
   current = me;
