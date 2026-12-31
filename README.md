@@ -57,7 +57,8 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 |---|---|
 | **Text recognition** | test scene: 179 of 181 lines right to the letter, in five languages, in boxes, on glass and straight on a moving picture. Two visual novels with see-through boxes: 180 of 191, in English, Chinese, Japanese, Korean and Russian. These recordings also served to improve the program, so expect a little less elsewhere |
 | **Answers to choose from** | in 1,344 test pictures in seven languages, drawn from the texts of open-source games: 91 % told apart exactly right where a pointer marks the selected answer, 95 % with a bar behind it, 84 % with another colour. Of 840 pictures of plain dialogue six were taken for a choice. In the running program, on a moving picture and on glass, all 70 were told apart |
-| **Dialogue** | first words 1.2 seconds after the line has finished appearing, complete after 1.8 seconds (medians), all 40 lines within three. In a running 3D game with its subtitles on the moving scene: 37 of 40 right to the letter, first words after 1.6 seconds, complete after 2.0; two very short lines had gone before their translation was complete |
+| **Dialogue** | first words 0.9 seconds after the line has finished appearing, complete after 1.5 seconds (medians of six runs with 40 lines), nine of ten within 2.1. In a running 3D game with its subtitles on the moving scene: 39 of 40 right to the letter, first words after 1.4 seconds, complete after 1.8; one very short line had gone before its translation was complete |
+| **Sentences that stay while others join them** | in a box of three rows with a new message about every two and a half seconds, 83 % of the messages on the screen have their translation on display; with version 0.3 it was 50 %. In the 3D game with several subtitles on top of each other, 34 of 40 were right to the letter and 35 translated completely before they had gone; with version 0.3 it was 27 and 27 |
 | **Voices** | the subtitle begins about a second after the sentence and is complete after 1.6 (median), after a very long sentence up to 4. Of 803 lines of the adventure game [Flight of the Amazon Queen](https://www.scummvm.org/games/) in English, German and French, 665 were understood completely; in its introduction, with music and shots, 28 of 30 in English, 25 in German, 19 in French. In the films [Sintel](https://durian.blender.org/) and [Tears of Steel](https://mango.blender.org/) it was 70 of 98. What is missed is mostly shouting in the middle of loud action |
 | **Whole screen** | read after 3 to 4 seconds; usual menu words appear at once, a page with 21 texts, among them a letter, is complete after 13 to 15 |
 | **Memory** | 2 GB, with voices 2.5 GB, as the Task Manager shows it; none on the graphics card |
@@ -68,7 +69,7 @@ Measured on a laptop with a Core i5-1340P (2023) and no separate graphics card, 
 
 So far it has been tried with two games from Steam, a visual novel and a first-person game, with an adventure game with voices in ScummVM, with the sample games of the visual novel engines Ren'Py and TyranoScript, with the test game of EasyRPG (RPG Maker 2000, pixel letters), and with the stand-in game in this repository; always on one display, scaled to 100 or 125 %. Reports on other games are welcome, best with a picture of the dialogue box.
 
-What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are caught only in part; people who talk at the same time end up in one subtitle; answers to choose from can be missed where only a similar colour marks the selected one; a Windows notification that lies over the frame is read along, and so is writing in the scene, such as a sign, that comes to rest inside it; where sentences stay while others join them (subtitles on top of each other, messages that scroll in a box, novels that fill a page), the translation starts anew with each of them, and at a quick pace it is rarely finished. Games that run in *exclusive* full screen cover the translations; choose borderless.
+What it does badly, so that you know: very short lines without context ("Move out!") are sometimes misunderstood; figures of speech are often taken word for word; decorated or handwritten typefaces are hard to read; vertical text is not read; songs are caught only in part; people who talk at the same time end up in one subtitle; answers to choose from can be missed where only a similar colour marks the selected one; a Windows notification that lies over the frame is read along, and so is writing in the scene, such as a sign, that comes to rest inside it; a page full of text that appears all at once takes about three seconds to read; where the lines of several people stand below each other, only the first name is recognised as the speaker. Games that run in *exclusive* full screen cover the translations; choose borderless.
 
 ## Is this allowed in online games?
 
@@ -83,7 +84,8 @@ sound ──► somebody speaking? ─► speech to text ──┘   Hy-MT3 1.8B
           Silero VAD            Cohere Transcribe    llama.cpp
 ```
 
-- After the first reading the program knows the colour of the text and watches only pixels of that colour. So it notices that a line is finished even while the picture behind it moves.
+- After the first reading the program knows the colour of the text and watches only pixels of that colour. So it notices that a line is finished even while the picture behind it moves. Text in another colour is found by its edges: letters have many, and they stay where they are while the scene moves on.
+- Where sentences stay while others join them, such as subtitles on top of each other, the messages of a battle or novels that fill a page, each one keeps its translation. Only what is new is translated.
 - A choice is recognised by its numbers, by a pointer, a colour or a bar on one of the rows, or by the selection moving on. Each answer is then translated on its own and stays in its row; the game's pointer is left standing in the picture.
 - Once a line is shown, several pictures of it are combined into one in which only what stands still is left, and that one is read as well. It mends letters that a passing light had spoiled.
 - The dialogue is sent to the model as a running script. The engine keeps what it has already read, so ten earlier lines cost nothing extra. Once a speaker's name has been translated, every answer starts with it.
@@ -108,7 +110,7 @@ npm start
 npm test
 ```
 
-`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 5,800 lines of plain JavaScript.
+`npm run pack` builds the folder and the zip; the zips on the release page are built that way [by GitHub](.github/workflows/release.yml). `test/game` is a small stand-in for a game with typed-out dialogue, a menu and voices, made for testing. No bundler, no framework: about 6,400 lines of plain JavaScript.
 
 ## Licence
 
