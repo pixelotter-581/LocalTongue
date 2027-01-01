@@ -89,7 +89,7 @@ export async function start(settings = {}, windows = []) {
   Object.assign(world, fresh(), { windows });
   const home = mkdtempSync(path.join(os.tmpdir(), 'localtongue-test-'));
   homes.push(home);
-  writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ target: 'de', region: { displayId: 1, x: 0.1, y: 0.7, w: 0.8, h: 0.25, game: 'My Game', sure: true }, ...settings }));
+  writeFileSync(path.join(home, 'settings.json'), JSON.stringify({ target: 'de', look: 'blend', region: { displayId: 1, x: 0.1, y: 0.7, w: 0.8, h: 0.25, game: 'My Game', sure: true }, ...settings }));
   process.env.LOCALTONGUE_HOME = home;
   await import(`../../src/main/main.js?${homes.length}`);
   if (!await until(() => state()?.engine === 'ready' && state().ready)) throw new Error('the program did not start');
@@ -107,9 +107,9 @@ export const appears = (text, { fg = WHITE, size = 24, ...more } = {}) => call('
   colours: [colour(fg)], color: colour(fg), nameColor: colour(fg), conf: 0.99, width: 1536, height: 270, ms: 50, moving: false, ...more,
 });
 /** A question, if wished, and answers below it, one of which is selected; above them the name of whoever asks. */
-export const choice = (question, answers, selected, speaker = '') => {
+export const choice = (question, answers, selected, speaker = '', more = {}) => {
   const list = [...(question ? [question] : []), ...answers], from = list.length - answers.length, name = { x: 20, y: 0, w: 60, h: 20, text: speaker, lineHeight: 20, size: 16, lines: 1, color: colour(WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: true, said: false };
-  return appears(list.join('\n'), { looks: [], speaker, answers: [...(speaker ? [name] : []), ...list.map((text, i) => ({ x: 20, y: 20 + i * 40, w: text.length * 12, h: 30, text, lineHeight: 30, size: 24, lines: 1, color: colour(i === from + selected ? YELLOW : WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: false, said: i < from }))] });
+  return appears(list.join('\n'), { looks: [], speaker, answers: [...(speaker ? [name] : []), ...list.map((text, i) => ({ x: 20, y: 20 + i * 40, w: text.length * 12, h: 30, text, lineHeight: 30, size: 24, lines: 1, color: colour(i === from + selected ? YELLOW : WHITE), centred: false, roomLeft: null, roomRight: null, mark: '', name: false, said: i < from }))], ...more });
 };
 /** The player presses Alt+1 and draws the frame. */
 export async function frames() {

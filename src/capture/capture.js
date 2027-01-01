@@ -157,15 +157,16 @@ const watcher = new Watcher({
     const { found, ms } = await read(image, watched.recogniser, afresh);
     return found && { ...found, ms, image };
   },
-  // The picture takes some 25 ms, and the watcher still waits whether more is being typed.
-  prepare(found) { ready = { image: found.image, patches: draft.begin(found.image, groupsOf(found), watcher.moving) }; },
+  // The picture takes some 25 ms, and the watcher still waits whether more is being typed. It is needed only if the translation covers the original.
+  prepare(found) { if (state.blend) ready = { image: found.image, patches: draft.begin(found.image, groupsOf(found), watcher.moving) }; },
   emit({ image, ...event }) {
     if (event.type === 'line') {
       event.serial = ++serial;
       const done = ready?.image === image && ready;
       if (done) [ground, draft] = [draft, ground];
       ready = null;
-      const patches = done ? done.patches : ground.begin(image, groupsOf(event), event.moving);
+      if (!state.blend) ground.end();
+      const patches = done ? done.patches : state.blend ? ground.begin(image, groupsOf(event), event.moving) : [];
       if (event.answers) event.answers = event.answers.map((a, i) => ({ ...a, patch: patches[i] })); else [event.patch] = patches;
     } else if (!event.goesOn) ground.end();
     window.lt.call('text', event);

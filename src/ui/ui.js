@@ -207,10 +207,11 @@ function renderSettings() {
   const auto = t('set.threads.auto', { n: settings.threadsChosen });
   $('settings-body').replaceChildren(
     make('fieldset', {}, make('legend', { textContent: t('set.looks') }),
-      field('set.look', choose(settings.style, [['blend', t('set.blend')], ['plate', t('set.plate')], ['below', t('set.below')]], (v) => save({ style: v }))),
+      field('set.look', choose(settings.look, [['bubble', t('set.bubble')], ['blend', t('set.blend')], ['plate', t('set.plate')], ['below', t('set.below')]], (v) => save({ look: v }))),
       field('set.textSize', slider('textSize', 0.75, 2, 0.05, percent)),
+      ...(settings.look === 'bubble' ? [field('set.bubbleBack', slider('bubbleBackground', 0, 1, 0.05, percent)), field('set.bubblePace', slider('bubblePace', 0.5, 3, 0.1, percent))] : []),
       field('set.subSize', slider('subtitleSize', 0.75, 2, 0.05, percent)),
-      field('set.subBack', slider('subtitleBackground', 0, 1, 0.05, percent)),
+      ...(settings.look === 'bubble' ? [] : [field('set.subBack', slider('subtitleBackground', 0, 1, 0.05, percent))]),
       field('set.showOriginal', toggle('showOriginal'))),
     make('fieldset', {}, make('legend', { textContent: t('set.keys') }),
       ...['frame', 'screen', 'voices', 'hide'].map((k) => { const f = field(`set.key.${k}`, keyButton(k), settings.taken.includes(k) ? t('set.key.taken') : ''); f.querySelector('.small')?.classList.add('warn'); return f; })),

@@ -1,5 +1,6 @@
 // Draws translations. The window lets all clicks through and does not appear in screen captures,
 // so the program keeps reading the original text underneath.
+import { bubble } from './bubbles.js';
 import { colours, edge, fitSize, readingTime } from './fit.js';
 import { LANGUAGES } from '../shared/languages.js';
 
@@ -19,6 +20,7 @@ function lay(i, { x, y, w, h, width, height, data }) {
   if (!c.parentNode) backs.append(c);
 }
 let received = 0; // number of the newest message, so that the program knows what this window has seen
+const emptied = () => { if (!subs.children.length && !document.getElementById('bubbles').children.length) window.lt.call('overlay-empty', received); };
 
 /** The scene behind the text on display has moved on. */
 window.lt.on('ground', ({ id, patches }) => {
@@ -159,6 +161,12 @@ function items(d) {
   }
 }
 
+/** A line of dialogue in a bubble of its own. */
+window.lt.on('bubble', (d, count) => {
+  received = count;
+  bubble(d, inLanguage, emptied);
+});
+
 let timers = [];
 /** A spoken line. { text, original, size (px), background, note } */
 window.lt.on('subtitle', (d, count) => {
@@ -193,7 +201,7 @@ function fill(e, d) {
   if (subs.children.length > 2 && subs.offsetHeight > innerHeight) subs.firstElementChild.remove();
   clearTimeout(e.timer);
   if (d.final) {
-    e.timer = setTimeout(() => { e.remove(); if (!subs.children.length) window.lt.call('overlay-empty', received); }, readingTime(d.text));
+    e.timer = setTimeout(() => { e.remove(); emptied(); }, readingTime(d.text));
     timers.push(e.timer);
   }
 }

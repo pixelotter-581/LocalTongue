@@ -1,6 +1,6 @@
 // A text sentence by sentence. In some games a new sentence joins those that stand there already, or pushes the oldest one out:
 // subtitles on top of each other, messages of a battle, novels that fill a whole page. What stays keeps its translation.
-import { goesOn, isCjk, joinText, sameLine, union } from './layout.js';
+import { goesOn, isCjk, joinText, sameLine, SENTENCE, union } from './layout.js';
 
 /** The end of a sentence, with the signs that close a quotation behind it. */
 const END = /([.!?…。！？؟।]+)["'”’»」』)\]]*(\s+|(?=[\u3040-\u30ff\u3400-\u9fff「『（【]))/gu;
@@ -49,6 +49,9 @@ export function units(text, rows = []) {
   return list.map(([from, row], i) => ({ text: text.slice(from, list[i + 1]?.[0]).trim(), from, row })).filter((u) => u.text);
 }
 export const sentences = (text) => units(text).map((u) => u.text);
+
+/** Several of them as one text again, as the game wrote them. */
+export const together = (list) => list.map((u) => u.text).reduce((a, b, i) => (list[i].row && !SENTENCE.test(a) ? `${a}\n${b}` : joinText(a, b)));
 
 const asks = (s) => /[?？؟]["'”’»」』)\]]*$/.test(s);
 /** The translation of each sentence, if the translated text has as many rows or sentences and the questions are in the same places. Otherwise null. */

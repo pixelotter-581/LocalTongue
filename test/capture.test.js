@@ -31,7 +31,7 @@ await import('../src/capture/capture.js');
 connect({ source: window, data: 'lt-port', ports: [port] });
 after(() => { open = false; setImmediate(() => process.exit()); });
 
-const watching = () => ({ displayId: 1, voices: false, watch: { region: { x: 0, y: 0, w: 1, h: 1 }, recogniser: 'auto' } }), paused = { displayId: 1, voices: false, watch: null };
+const watching = () => ({ displayId: 1, voices: false, watch: { region: { x: 0, y: 0, w: 1, h: 1 }, recogniser: 'auto' }, blend: true }), paused = { displayId: 1, voices: false, watch: null };
 const lines = () => events.filter((e) => e.type === 'line').map((e) => e.text);
 
 test('the line that still stands there after a pause is reported again', async () => {
@@ -88,6 +88,19 @@ test('the picture behind the letters is painted while it is still being watched 
     assert.ok(late - painted[1].at > 40, `${late - painted[1].at} ms before the line`);
     assert.ok(line.patch.w >= 180, 'and the picture is that of the whole line');
   } finally { Object.assign(Ground.prototype, { begin }); }
+});
+
+test('where the translation stands beside the text, no picture of what lies behind it is painted', async () => {
+  const { begin } = Ground.prototype, { length } = events.filter((e) => e.type === 'ground');
+  let painted = 0;
+  Ground.prototype.begin = function (...o) { painted++; return begin.apply(this, o); };
+  try {
+    capture({ ...watching(), blend: false });
+    for (const next of ['Who is there?', 'Only me.']) { text = next; assert.ok(await until(() => lines().at(-1) === next)); }
+    DARK = [60, 20, 70, 255];
+    await wait(300);
+    assert.deepEqual([painted, events.filter((e) => e.type === 'ground').length, events.findLast((e) => e.type === 'line').patch], [0, length, undefined]);
+  } finally { Object.assign(Ground.prototype, { begin }); capture(watching()); }
 });
 
 test('a kind of picture that cannot be copied is drawn', async () => {

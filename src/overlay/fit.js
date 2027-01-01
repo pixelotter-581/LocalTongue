@@ -39,9 +39,17 @@ export function fitSize(start, min, height, measure) {
   return lo;
 }
 
-/** How long a subtitle stays: reading time at the usual speed for the script, within limits. */
-export function readingTime(text) {
-  const wide = (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) ?? []).length;
-  const rest = [...text].length - wide;
-  return Math.min(9000, Math.max(1600, 500 + (wide / 9) * 1000 + (rest / 17) * 1000));
+/** How many seconds this takes to read, at so many characters a second. */
+function seconds(text, wide, narrow) {
+  const n = (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) ?? []).length;
+  return n / wide + ([...text].length - n) / narrow;
 }
+
+/** How long a subtitle stays: reading time at the usual speed for the script, within limits. */
+export const readingTime = (text) => Math.min(9000, Math.max(1600, 500 + 1000 * seconds(text, 9, 17)));
+
+/**
+ * The same for a bubble in a game. Subtitles of films come as fast as 9 Chinese or 17 Latin characters a second (Netflix, for adults). Here the eye also
+ * has to find the bubble, and it has the scene and the original to look at, so there is clearly more time.
+ */
+export const timeToRead = (text) => Math.min(14_000, Math.max(2200, 1000 + 1000 * seconds(text, 6, 12)));

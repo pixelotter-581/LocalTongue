@@ -26,4 +26,14 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: transparent;
 .subtitle.older { opacity: .68; }
 .subtitle.note { font-weight: 500; font-size: .74em; }
 
+/* Lines of dialogue in bubbles: the newest stands right beside the text, older ones above it. */
+#bubbles { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: .32em; overflow: hidden; }
+#bubbles.below { justify-content: flex-start; }
+#bubbles.centred { align-items: center; }
+.bubble { flex: none; box-sizing: border-box; max-width: min(100%, 27em); padding: .3em .78em .36em; border-radius: .85em; background: var(--ground); color: #fff; font-weight: 550; line-height: 1.36; text-shadow: 0 0 .1em #000d, 0 .04em .16em #000b; text-wrap: pretty; white-space: pre-line; overflow-wrap: anywhere; transition: opacity 500ms; }
+.bubble:is([lang="zh"], [lang="ja"], [lang="zh-TW"]) { overflow-wrap: normal; line-break: strict; }
+.bubble b { font-weight: 700; color: #ffd678; }
+.bubble.older { opacity: .84; }
+.bubble.read { opacity: .5; }
+
 @media (prefers-reduced-motion: reduce) { .patch, .subtitle { animation: none; } }

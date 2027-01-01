@@ -8,6 +8,7 @@ import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
 import { colon } from '../shared/prompt.js';
+import { Bubbles } from './bubbles.js';
 import { Conversation } from './conversation.js';
 import { Front, numberOf } from './front.js';
 import { normalSpeed, windowAt, windowFinder } from './system.js';
@@ -122,6 +123,7 @@ function clearDialogue(away = false, empty = false) {
   if (away) translator.away(); else translator.leave();
   current = null;
   clearTimeout(leaving);
+  if (bubbly()) { bubbles.clear(); dialogueOverlay.send('bubble', null); return; }
   // Where a game moves its sentences up, most of them are read again in a moment. Until then the display stays as it is, or it would blink every time.
   if (away && !empty && translator.stacks) leaving = setTimeout(() => { if (!current?.seen) dialogueOverlay.send('dialogue', null); }, 250);
   else dialogueOverlay.send('dialogue', null);
@@ -129,6 +131,8 @@ function clearDialogue(away = false, empty = false) {
 
 async function onText(event) {
   if (!state.watching || state.hidden) return; // read just before the player pressed the key
+  if (bubbly() && event.type === 'line' && fillsPage(event)) inPlace();
+  if (bubbly()) { await bubbleFor(event); return; }
   if (event.type !== 'line') {
     // The game goes on typing after it: this translation stays in its place, or is finished, until more than that is ready.
     if (event.goesOn && current) { current.goesOn = true; timing('goes on'); return; }
@@ -148,24 +152,10 @@ async function onText(event) {
   current?.stop.abort();
   const me = { id: ++lineId, stop: new AbortController(), event, at: performance.now(), before };
   current = me;
-  let from = await origin(event);
-  const foreign = () => from === 'elsewhere' || from === 'ours';
-  if (foreign()) {
-    timing(from, { text: event.text });
-    if (current === me) dialogueOverlay.send('dialogue', null);
-    // Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later.
-    while (current === me && foreign()) {
-      await pause(3000);
-      if (current !== me) return;
-      from = await origin(event, true);
-      if (!foreign()) await pause(1000);
-      else if (current === me && from === 'elsewhere' && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
-    }
-  }
+  const from = await origin(event);
+  if (foreign(from)) { if (current === me) dialogueOverlay.send('dialogue', null); if (!await afterAll(me, from)) return; }
   if (current !== me) return;
-  // Whoever has just come back to the game may have left the text of the browser here. By then it is gone.
-  if (from === 'game') setTimeout(() => { if (current === me) front.learn(event); }, 1000);
-  noteSource(event.text);
+  noteGame(me, from);
   const show = (text, name) => { if (current !== me) return; if (!me.seen) { me.seen = true; timing('first'); } me.text = text; drawDialogue(me, text, name); };
   try {
     if (event.answers) { translator.leave(); await showAnswers(me); return; }
@@ -178,6 +168,127 @@ async function onText(event) {
     translator.learnMentioned();
   } catch (e) { me.failed = true; failed(e); }
 }
+
+const foreign = (from) => from === 'elsewhere' || from === 'ours';
+/** A text that seems to stand in another window. Should that be a mistake, it is put right: the game is in front, and this text still stands there a second later. */
+async function afterAll(me, from) {
+  timing(from, { text: me.event.text });
+  while (current === me && foreign(from)) {
+    await pause(3000);
+    if (current !== me) return false;
+    from = await origin(me.event, true);
+    if (!foreign(from)) await pause(1000);
+    else if (current === me && from === 'elsewhere' && !front.told) { front.told = true; note(say('pick.other')); } // once: the frame may have been drawn over the wrong window, and nothing else would tell
+  }
+  return current === me;
+}
+
+/** What a line tells about the game itself. */
+function noteGame(me, from) {
+  // Whoever has just come back to the game may have left the text of the browser here. By then it is gone.
+  if (from === 'game') setTimeout(() => { if (current === me) front.learn(me.event); }, 1000);
+  noteSource(me.event.text);
+}
+
+// ---------------------------------------------------------------- bubbles
+
+/**
+ * How the framed text is shown. Some novels fill the whole page. There is no room for bubbles beside it then, and no hurry either, because the text stays:
+ * the translation takes its place, for as long as this frame is used.
+ */
+const look = () => { const chosen = settings.get('look'); return chosen === 'bubble' && settings.get('region')?.page ? 'blend' : chosen; };
+const bubbly = () => look() === 'bubble';
+
+function fillsPage(event) {
+  const { r, k } = frame(event);
+  return !event.answers && event.box.h * k > Math.max(0.35 * displayById(settings.get('region').displayId).bounds.height, 0.55 * r.height);
+}
+
+function inPlace() {
+  const { speaker } = bubbles, known = bubbles.known();
+  clearDialogue();
+  translator.stands(speaker, known);
+  settings.set({ region: { ...settings.get('region'), page: true } });
+  berth = null;
+  applyCapture();
+}
+
+const bubbles = new Bubbles({
+  target: () => target(), failed, idle: () => translator.learnMentioned(),
+  translate: (line) => translator.line(line),
+  show: (bubble) => drawBubble(bubble),
+  said({ original, text, name, speaker, ms, corrects }) { timing('translated', { text, ms: Math.round(ms) }); addToTranscript({ kind: 'text', speaker, name, original, text, ms }, corrects); },
+});
+
+let inTurn = Promise.resolve();
+/** Each line gets a bubble of its own. Whether the game is in front may take a moment to find out, so they are dealt with in the order in which they came. */
+function bubbleFor(event) { return inTurn = inTurn.then(() => nextBubble(event)).catch(failed); }
+
+async function nextBubble(event) {
+  if (!state.watching || state.hidden || !bubbly()) return;
+  if (event.type !== 'line') {
+    if (event.goesOn) { timing('goes on'); return; } // the game goes on typing after it
+    timing('away');
+    bubbles.gone();
+    retire(current);
+    current?.stop.abort();
+    current = null;
+    return;
+  }
+  timing('settled', { text: event.text, ocr: Math.round(event.ms) });
+  if (event.answers && !event.corrects && current?.event.answers && !current.failed && sameChoice(current.event.answers, event.answers)) { Object.assign(current, { event }); return; } // only the selection has moved
+  const before = current;
+  before?.stop.abort();
+  const me = current = { id: ++lineId, stop: new AbortController(), event, at: performance.now() }, from = await origin(event);
+  const put = () => {
+    noteGame(me, from);
+    berth = berthFor(event);
+    const mistaken = event.corrects && Boolean(before) && Boolean(before.event.answers) !== Boolean(event.answers); // a line has turned out to be answers, or the other way round
+    if (!event.answers) { retire(before, mistaken); bubbles.line(mistaken ? { ...event, corrects: false } : event); return; }
+    if (event.corrects && before?.chosen) me.instead = before.chosen.id; else retire(before);
+    if (!event.answers.some((a) => a.said && bubbles.says(a.text))) { if (mistaken) bubbles.takeBack(); else bubbles.gone(); }
+    bubbles.rest().then(() => (current === me ? showAnswers(me) : null)).catch((e) => { me.failed = true; failed(e); });
+  };
+  if (foreign(from)) { bubbles.gone(); retire(before); afterAll(me, from).then((yes) => yes && put()); } else put();
+}
+
+/** Answers are no longer there to choose from. What has been translated of them may still be read. */
+function retire(me, mistaken = false) { if (me?.chosen) drawBubble({ ...me.chosen, standing: false, done: true, ...(mistaken && { text: '' }) }); }
+
+let berth = null, heads = []; // where the bubbles stand; how high the last texts reached
+/**
+ * Just above the framed text, or below it where there is no room above. They only float up a little, so a third of the screen is enough for them. Only a
+ * single one that is very long may become higher.
+ * A frame that is much larger than the text does not count: then they stand beside the text itself.
+ */
+function berthFor(event) {
+  const d = displayById(settings.get('region').displayId).bounds, { r, k } = frame(event), line = event.lineHeight * k;
+  const [text, name] = [event.box, event.nameBox].map((b) => b && { x: r.x + b.x * k, y: r.y + b.y * k, w: b.w * k, h: b.h * k });
+  // Translations that recordings show would be read as well, so then they have to stay outside the frame.
+  const generous = settings.get('visibleInRecordings') ? Infinity : 0.1 * d.height, head = Math.min(text.y, name?.y ?? Infinity), foot = text.y + text.h;
+  heads = [...heads, head].slice(-5);
+  const top = head - r.y > generous ? Math.min(...heads) - 0.4 * line : r.y, bottom = r.y + r.height - foot > generous ? foot + 0.4 * line : r.y + r.height;
+  const above = top - d.y, under = d.y + d.height - bottom, below = above < 0.2 * d.height && under > above;
+  const height = Math.max(0.12 * d.height, Math.min(0.7 * d.height, (below ? under : above) - 8)), middle = text.x + text.w / 2, half = Math.min(0.36 * d.width, middle - d.x, d.x + d.width - middle);
+  const x = event.centred ? middle - half : text.x, width = event.centred ? 2 * half : Math.min(d.x + d.width - 8, Math.max(r.x + r.width, text.x + 0.5 * d.width)) - text.x;
+  // A little smaller than the game's own writing, for it must not become the main thing on the screen.
+  const scale = settings.get('textSize'), size = Math.max(0.021 * d.height, Math.min(0.036 * d.height, 0.8 * usualSize(event.size) * k)) * scale;
+  const y = Math.max(d.y, Math.min(d.y + d.height - height, below ? bottom + 6 : top - 6 - height));
+  const next = { bounds: { x, y, width, height }, limit: 0.34 * d.height, below, centred: Boolean(event.centred), size, scale };
+  // Each line is measured a little differently. What stands there does not jump because of that.
+  const near = berth && ['below', 'centred', 'scale'].every((key) => berth[key] === next[key]) && Math.abs(size / berth.size - 1) < 0.08 && ['x', 'y', 'width', 'height'].every((key) => Math.abs(berth.bounds[key] - next.bounds[key]) < 0.7 * line);
+  return near ? berth : next;
+}
+
+/** Without a text: take it away again. */
+async function drawBubble({ id, name = '', text, done, standing = false, again = false, keeps = false, lang = target() }, place = berth, overlay = dialogueOverlay) {
+  if (!place) return;
+  const { bounds, ...look } = place;
+  if (!timed.has(id)) { timed.add(id); timing('first', { bubble: id }); }
+  await overlay.place(bounds);
+  overlay.send('bubble', { id, name: name && `${name}${colon(lang)}`, text, done, standing, again, keeps, lang, ...look, background: settings.get('bubbleBackground'), pace: settings.get('bubblePace') });
+}
+const timed = new Set();
 
 const letters = (text) => text.replace(/[^\p{L}\p{N}]/gu, '');
 const sameChoice = (a, b) => a.length === b.length && a.every((x, i) => x.name === b[i].name && x.said === b[i].said && ((letters(x.text) && letters(x.text) === letters(b[i].text)) || sameLine(x.text, b[i].text)));
@@ -212,7 +323,7 @@ async function showAnswers(me) {
 }
 
 /** The line on display once more, so that the player sees at once what a change does. */
-function showAgain(line = current) { if (line) onText({ ...line.event, corrects: true }); }
+function showAgain(line = current) { if (line) onText({ ...line.event, corrects: true, afresh: true }); }
 
 /** Rows are measured a little differently each time. The middle of the last few keeps the type the same size from line to line. */
 function steadied() {
@@ -229,7 +340,7 @@ function onGround({ serial, patches }) {
   if (me?.event.serial !== serial) return;
   const { event } = me, { answers } = event;
   if (answers) answers.forEach((a, i) => { a.patch = patches[i] ?? a.patch; }); else event.patch = patches[0] ?? event.patch;
-  if (!me.drawn || settings.get('style') !== 'blend' || settings.get('visibleInRecordings')) return;
+  if (!me.drawn || look() !== 'blend' || settings.get('visibleInRecordings')) return;
   const { place } = frame(event);
   dialogueOverlay.refresh('ground', { id: answers ? `${me.id}.${me.turn}` : me.id, patches: (answers ? patches.filter((_, i) => me.out[i]) : patches).map((p) => p && { ...p, ...place(p) }) });
 }
@@ -248,8 +359,16 @@ function frame({ width }) {
 }
 
 async function drawAnswers(me) {
-  const { r, o, k, place } = frame(me.event), lang = target(), style = settings.get('style'), { turn } = me;
+  const { r, o, k, place } = frame(me.event), lang = target(), style = look(), { turn } = me;
   const list = me.event.answers.flatMap((a, i) => (me.out[i] ? [{ ...a, text: a.mark + me.out[i] }] : []));
+  if (bubbly()) {
+    // In the order of the game, each in a row of its own. The question may have a bubble already, and then no name belongs here: the answers are the player's.
+    const here = list.filter((a) => !a.name && !(a.said && bubbles.says(me.event.answers.find((b) => b.said && b.y === a.y)?.text))), name = here.some((a) => a.said) ? list.find((a) => a.name)?.text : '';
+    const text = here.map((a) => a.text).join('\n');
+    me.chosen = { id: me.instead ?? `choice ${me.id}`, name, text, done: me.event.answers.every((_, i) => me.out[i] !== undefined), standing: true, keeps: true };
+    if (text) await drawBubble(me.chosen);
+    return;
+  }
   if (!list.length || list.every((a) => a.name)) { dialogueOverlay.send('dialogue', null); return; }
   // Beside or below the original they stand in rows like one text.
   if (settings.get('visibleInRecordings') || style === 'below') { me.drawn = true; await drawDialogue(me, list.filter((a) => !a.name).map((a) => a.text).join('\n'), list.find((a) => a.name)?.text); return; }
@@ -278,7 +397,7 @@ async function drawDialogue(me, text, name) {
   dialogueOverlay.send('dialogue', {
     id: me.id, still: Boolean(me.before) || dialogueOverlay.filled, text, name, centred: event.centred, moving: event.moving, box: place(event.box), nameBox: place(event.nameBox), lineHeight: event.lineHeight * k, type: me.type * k, nameType: me.nameType, window: { width: o.width, height: o.height },
     limit: { x: r.x - o.x, y: r.y - o.y, r: r.x - o.x + r.width, b: r.y - o.y + r.height },
-    patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : settings.get('style'), size: settings.get('textSize'), lang,
+    patch, color: event.color, nameColor: event.nameColor, style: settings.get('visibleInRecordings') ? 'beside' : look(), size: settings.get('textSize'), lang,
   });
 }
 
@@ -326,6 +445,8 @@ async function frameText() {
   settings.set({ region: { displayId: display.id, ...area, game: front.name } });
   usualSize = steadied();
   usualName = steadied();
+  heads = [];
+  berth = null;
   openGame(front.name);
   setWatching(true);
   silent = 0;
@@ -492,7 +613,7 @@ async function setVoices(on) {
     tongue = new Tongue();
     speechEngine().catch(failed);
     note(say('voices.on'));
-  } else { voiceOverlay.send('subtitle', null); voiceEngine?.stop(); }
+  } else { for (const channel of ['subtitle', 'bubble']) voiceOverlay.send(channel, null); voiceEngine?.stop(); }
 }
 
 function onSpeech({ wav, ms, prob, began, ended }) {
@@ -522,25 +643,34 @@ async function write({ wav, ms, prob, line, at }) {
 
 async function subtitle(text, { at, end }) {
   if (!state.voices) return;
-  const id = ++voiceId;
+  const id = ++voiceId, beside = Boolean(state.watching && berth);
   let started = false;
   const show = (translation, final) => {
     if (!state.voices) return;
     if (!started) { started = true; timing('subtitle starts', { text: translation, ms: Math.round(performance.now() - at), since: Math.round(performance.now() - end) }); }
-    return drawSubtitle({ id, text: translation, original: settings.get('showOriginal') ? text : '', final });
+    return drawSubtitle({ id, beside, text: translation, original: settings.get('showOriginal') ? text : '', final });
   };
+  /** No half sentence stays behind. */
+  const takeBack = () => { if (!started) return; if (settings.get('look') === 'bubble') drawSubtitle({ id, beside, text: '', final: true }); else voiceOverlay.send('subtitle', null); };
   try {
     const out = await translator.line({ text, heard: true, onText: (x) => show(x, false) });
-    if (!out || !state.voices) return;
+    if (!out || !state.voices) { takeBack(); return; }
     timing('subtitle', { original: text, text: out.text, ms: Math.round(performance.now() - at), since: Math.round(performance.now() - end) });
     show(out.text, true);
     addToTranscript({ kind: 'voice', original: text, text: out.text, ms: performance.now() - at });
-  } catch (e) { voiceOverlay.send('subtitle', null); if (state.voices) failed(e); } // no half sentence stays behind
+  } catch (e) { takeBack(); if (state.voices) failed(e); }
 }
 
 async function drawSubtitle(data) {
   const region = settings.get('region');
   const d = displayById(region?.displayId).bounds;
+  if (settings.get('look') === 'bubble' && !data.note) {
+    const spoken = { ...data, id: `voice ${data.id ?? `sample ${++voiceId}`}`, text: data.original ? `${data.text}\n${data.original}` : data.text, done: data.final };
+    // While a text is framed, what is said joins the bubbles there. Otherwise it stands where subtitles usually do.
+    if (data.beside ?? (state.watching && berth)) await drawBubble(spoken);
+    else await drawBubble(spoken, { bounds: { x: d.x + d.width * 0.12, y: d.y + d.height * 0.64, width: d.width * 0.76, height: d.height * 0.33 }, limit: d.height * 0.33, centred: true, below: false, size: (d.height / 27) * 0.9 * settings.get('subtitleSize') }, voiceOverlay);
+    return;
+  }
   await voiceOverlay.place({ x: d.x + d.width * 0.12, y: d.y + d.height * 0.7, width: d.width * 0.76, height: d.height * 0.27 });
   // 1/27 of the height is 40 pixels on a 1080p screen, a usual size for games.
   voiceOverlay.send('subtitle', { size: (d.height / 27) * settings.get('subtitleSize'), background: settings.get('subtitleBackground'), lang: target(), ...data });
@@ -598,7 +728,7 @@ async function readWholeScreen() {
         if (text === b.text) continue;
         const p = b.color.tight || b.color.spread < 3 ? null : withoutLetters({ data, width, height }, [b], b.lineHeight);
         done.push({ patch: p && { ...p, x: p.x * k, y: p.y * k, w: p.w * k, h: p.h * k }, x: b.x * k, y: b.y * k, w: b.w * k, h: b.h * k, lineHeight: b.lineHeight * k, type: b.size * k, lines: b.lines, text, color: b.color, centred: b.centred, roomLeft: b.roomLeft === null ? null : b.roomLeft * k, roomRight: b.roomRight === null ? null : b.roomRight * k });
-        screenOverlay.send('screen', { blocks: done, width: display.bounds.width, style: settings.get('style'), size: settings.get('textSize'), lang: target() });
+        screenOverlay.send('screen', { blocks: done, width: display.bounds.width, style: settings.get('look') === 'bubble' ? 'blend' : settings.get('look'), size: settings.get('textSize'), lang: target() });
       }
     };
     await Promise.all([1, 2, 3].map(next));
@@ -664,6 +794,7 @@ function applyCapture() {
     displayId: displayById(region?.displayId).id,
     voices: state.voices && !state.hidden,
     watch: state.watching && !state.hidden && region ? { region: { x: region.x, y: region.y, w: region.w, h: region.h }, recogniser: recogniser() } : null,
+    blend: look() === 'blend' && !settings.get('visibleInRecordings'),
   });
 }
 
@@ -748,9 +879,14 @@ settings.on('change', (changed) => {
   if (changed.includes('threads')) { mainEngine?.stop(); mainEngine = null; voiceEngine?.stop(); voiceEngine = null; warmUp(); }
   if (changed.includes('visibleInRecordings')) for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) { o.recordable = settings.get('visibleInRecordings'); o.destroy(); }
   if (changed.includes('visibleInRecordings')) protectWindow();
-  if (['target', 'style', 'textSize', 'visibleInRecordings'].some((key) => changed.includes(key))) showAgain();
+  if (changed.includes('look') && settings.get('region')?.page) { const { page, ...region } = settings.get('region'); settings.set({ region }); } // whoever asks for bubbles gets them
+  if (['look', 'visibleInRecordings'].some((key) => changed.includes(key))) applyCapture();
+  if (changed.includes('look')) { const before = current; current?.stop.abort(); current = null; translator.leave(); bubbles.clear(); for (const channel of ['bubble', 'dialogue']) dialogueOverlay.send(channel, null); voiceOverlay.send('bubble', null); if (before) showAgain(before); }
+  else if (['target', 'textSize', 'visibleInRecordings'].some((key) => changed.includes(key))) showAgain();
   if (changed.includes('subtitleSize')) sample(say('set.subSize'));
   else if (changed.includes('subtitleBackground')) sample(say('set.subBack'));
+  else if (changed.includes('bubbleBackground')) sample(say('set.bubbleBack'));
+  else if (changed.includes('bubblePace')) sample(say('set.bubblePace'));
 });
 
 const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage: uiLanguage(), taken, threadsChosen: threads(), processors: os.cpus().length });

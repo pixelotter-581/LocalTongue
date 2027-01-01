@@ -2,10 +2,10 @@
 // the newest line on screen never waits behind an old one.
 import { EventEmitter } from 'node:events';
 import { alreadyIn, script } from '../shared/languages.js';
-import { joinText, sameLine, SENTENCE, similarity } from '../shared/layout.js';
+import { sameLine, SENTENCE, similarity } from '../shared/layout.js';
 import { isPlayer, menuWord, speakerWord } from '../shared/menu.js';
 import { broken, calls, dialogueMessages, GENDERED, NARRATOR, readAnswer, signs, singlePrompt, tidy, unwrap } from '../shared/prompt.js';
-import { behind, carryOver, paired, telling, units } from '../shared/sentences.js';
+import { behind, carryOver, paired, telling, together, units } from '../shared/sentences.js';
 
 // Always the likeliest word. The model card suggests drawing lots (temperature 0.7), but on 2,100 lines from games in five directions that was a little worse
 // (COMET-22 by 0.23, 95 % range 0.02 to 0.44; MetricX-24 by 0.05, 0.00 to 0.11).
@@ -80,6 +80,9 @@ export class Translator extends EventEmitter {
 
   /** The text has gone from its place. Where a game only moves sentences up, most of them are back a moment later, so there the translation goes on. */
   away() { this.moved = true; if (!this.stacks) this.leave(); }
+
+  /** These sentences stand in the box and have been translated already: { text, row, n, of, out }, see box(). */
+  stands(speaker, list) { this.standing = { speaker: this.#spelled(speaker), list }; this.moved = false; }
 
   /** A small label is misread more easily than a whole line. If the same name has been seen in a likely spelling, use that. */
   #spelled(name) {
@@ -241,7 +244,7 @@ export class Translator extends EventEmitter {
 
   /** Translate these sentences in one go. */
   #start(parts, { speaker, corrects }) {
-    const piece = this.piece = { parts, now: '', name: '', stop: new AbortController() }, original = parts.map((p) => p.text).reduce((a, b, i) => (parts[i].row && !SENTENCE.test(a) ? `${a}\n${b}` : joinText(a, b)));
+    const piece = this.piece = { parts, now: '', name: '', stop: new AbortController() }, original = together(parts);
     for (const p of parts) p.of = piece;
     piece.done = this.line({ text: original, speaker, corrects, signal: piece.stop.signal, onText: (now, name) => { Object.assign(piece, { now, name }); piece.show?.(); } }).then((got) => {
       if (!got) return false;
