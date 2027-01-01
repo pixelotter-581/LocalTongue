@@ -1,0 +1,13 @@
+body { background: rgba(8, 10, 18, .3); }
+#framed { position: absolute; box-sizing: border-box; border: 2px dashed #ffffff80; border-radius: 4px; }
+#stack { position: absolute; display: flex; flex-direction: column; align-items: flex-start; gap: .32em; width: max-content; cursor: grab; touch-action: none; border-radius: .85em; outline: 2px solid #7cc4ff; outline-offset: 7px; }
+#stack.centre { align-items: center; }
+#stack.right { align-items: flex-end; }
+#stack.held { cursor: grabbing; }
+#stack .bubble { max-width: min(27em, 50vw); }
+#panel { position: absolute; left: 50%; top: 12%; transform: translateX(-50%); width: max-content; max-width: 46em; padding: 16px 24px; border-radius: 12px; background: #14161ef2; color: #fff; font-size: 20px; line-height: 1.45; text-align: center; box-shadow: 0 8px 30px #0008; }
+body.high #panel { top: auto; bottom: 12%; }
+#panel small { display: block; margin: 2px 0 12px; font-size: 14px; color: #b9bfd3; text-wrap: balance; }
+#panel button { padding: 7px 26px; border: 0; border-radius: 8px; background: #7cc4ff; color: #0b1020; font-family: inherit; font-size: 15px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+#panel button:hover { background: #9bd2ff; }
+#panel button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }

@@ -127,16 +127,44 @@ test('starts over with a few lines when the conversation gets long', async () =>
   assert.ok(t.history.length >= 4);
 });
 
-test('lists the people at the top when the script starts over, and leaves the list alone in between', async () => {
-  const engine = fakeEngine({ 'Wren: Hello.': '雷恩：你好。', ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Mira: Line number ${i}.`, `米拉：第${i}句。`])) });
+test('lists the people at the top when nothing has been said for a while, in a scene without a pause when it starts over for the third time', async () => {
+  const engine = fakeEngine({ 'Wren: Hello.': '雷恩：你好。', ...Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`Mira: Line number ${i}.`, `米拉：第${i}句。`])) });
+  const tops = () => engine.asked.map((m) => m[0].content.split('下面是')[0]), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const talk = async (t, from, to) => { for (let i = from; i < to; i++) await t.line({ text: `Line number ${i}.`, speaker: 'Mira' }); };
+  const quick = new Translator(engine, { target: 'zh', pause: 60_000 });
+  await quick.line({ text: 'Hello.', speaker: 'Wren' });
+  await talk(quick, 0, 30);
+  assert.ok(engine.asked.every((m) => m.length <= 2 * 14 + 2) && engine.asked.at(-1).length < 2 * 14, 'it has started over');
+  assert.equal(new Set(tops()).size, 1, 'the engine did not have to read everything once more');
+  await talk(quick, 30, 40);
+  assert.match(tops().at(-1), /Mira（米拉）/);
+  assert.match(tops().at(-1), /Wren（雷恩）/);
+  assert.equal(new Set(tops()).size, 2);
+
+  engine.asked.length = 0;
+  const slow = new Translator(engine, { target: 'zh', pause: 30 });
+  await slow.line({ text: 'Hello.', speaker: 'Wren' });
+  await talk(slow, 0, 5); await wait(60);
+  assert.ok(!tops().at(-1).includes('米拉'), 'nothing is added in the middle of a conversation, pause or not');
+  await talk(slow, 5, 16); await wait(60);
+  assert.match(tops().at(-1), /Mira（米拉）/, 'the pause was used');
+  const { length } = engine.asked;
+  await wait(60);
+  assert.equal(engine.asked.length, length, 'once is enough');
+});
+
+test('the engine need not read the list of people again when the conversation is shortened and nobody new has come', async () => {
+  const ready = [], asked = [];
+  const engine = { async *stream(messages, options) { (options.max_tokens === 1 ? ready : asked).push({ top: messages[0].content.split('\n\n下面是')[0], reuse: options.n_cache_reuse }); const [, who] = messages.findLast((m) => m.role === 'user').content.split('\n').at(-1).match(/^(\w+):/) ?? []; yield who ? `${{ Wren: '雷恩', Mira: '米拉', Tom: '汤姆' }[who]}：好。` : '好。'; } };
   const t = new Translator(engine, { target: 'zh' });
-  await t.line({ text: 'Hello.', speaker: 'Wren' });
-  for (let i = 0; i < 30; i++) await t.line({ text: `Line number ${i}.`, speaker: 'Mira' });
-  const tops = engine.asked.map((m) => m[0].content.split('\n\n下面是')[0]);
-  assert.ok(!tops[5].includes('米拉'), 'nothing is added in the middle of a conversation');
-  assert.match(tops.at(-1), /Mira（米拉）/);
-  assert.match(tops.at(-1), /Wren（雷恩）/);
-  assert.ok(new Set(tops).size <= 4, 'the top changes only when the script starts over');
+  t.names.set('Wren', { to: '雷恩' }).set('Mira', { to: '米拉' });
+  const talk = async (from, to, who) => { for (let i = from; i < to; i++) { await t.line({ text: `Line number ${i}.`, speaker: who[i % who.length] }); while (t.preparing) await new Promise((r) => setTimeout(r, 1)); } };
+  await talk(0, 40, ['Wren', 'Mira', 'Mira']);
+  assert.ok(ready.length >= 2, 'it was shortened');
+  assert.equal(new Set([...ready, ...asked].map((x) => x.top)).size, 1, 'whoever spoke last does not change the order');
+  assert.ok([...ready, ...asked].every((x) => x.reuse > 0), 'a line that comes at once and breaks off the getting ready moves what is kept itself');
+  await talk(40, 80, ['Tom', 'Mira']);
+  assert.match(ready.at(-1).top, /Tom（汤姆）/, 'somebody new is added in the end');
 });
 
 test('another language brings its own names', async () => {

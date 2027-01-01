@@ -14,6 +14,8 @@ const mirrors = (scope, repo, file) => [
 export const MODELS = {
   translation: {
     label: 'Tencent Hy-MT3 1.8B', licence: 'Apache-2.0', page: 'https://huggingface.co/tencent/Hy-MT3-1.8B',
+    // The model's own template closes the conversation with a sign of its own when no new answer is to be begun. llama.cpp then garbles an answer that begins with the speaker's name, and reads the line before once more every time. This one leaves that sign out.
+    template: 'hy-mt3.jinja',
     files: [{
       name: 'Hy-MT3-1.8B-Q4_K_M.gguf', size: 1348432160, sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
       urls: mirrors('Tencent-Hunyuan/Hy-MT3-1.8B-GGUF', 'tencent/Hy-MT3-1.8B-GGUF', 'Hy-MT3-1.8B-Q4_K_M.gguf'),

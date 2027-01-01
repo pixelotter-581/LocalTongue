@@ -53,9 +53,9 @@ export function ctcDecode(logits, steps, classes, chars) {
   return { text, conf: n ? conf / n : 0 };
 }
 
-// Accented letters of the languages offered. Others, such as the Latvian ņ, are plain letters with a speck of light.
-const ACCENTED = new Set('áàâäãåąăæćčçďđéèêëěęğíìîïıİłñńňóòôöõőøœřśšşťúùûüůűýÿźžżßơư');
-const plain = (c) => (c < '\u0080' || ACCENTED.has(c) || ACCENTED.has(c.toLowerCase()) || (c >= '\u1ea0' && c <= '\u1ef9') ? c : c.normalize('NFD').replace(/\p{M}/gu, '') || c);
+// Accented letters of the languages offered. Others, such as the Latvian ņ, are plain letters with a speck of light, and ø is a slanted o.
+const ACCENTED = new Set('áàâäãåąăæćčçďđéèêëěęğíìîïıİłñńňóòôöõőœřśšşťúùûüůűýÿźžżßơư');
+const plain = (c) => (c === 'ø' ? 'o' : c === 'Ø' ? 'O' : c < '\u0080' || ACCENTED.has(c) || ACCENTED.has(c.toLowerCase()) || (c >= '\u1ea0' && c <= '\u1ef9') ? c : c.normalize('NFD').replace(/\p{M}/gu, '') || c);
 
 const GERMAN = /[äöü]|(?<!\p{L})(und|nicht|ist|der|die|das|ein|ich|du|es|zu|sie|wir|ihr|mir|was)(?!\p{L})/iu;
 

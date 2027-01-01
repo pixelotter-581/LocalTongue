@@ -91,17 +91,17 @@ export class Overlay {
 }
 
 /**
- * Covers one screen and lets the player drag a box. Unlike the overlays it becomes the active window: a game that turns the view
- * with the mouse only lets go of it when another window does. When it closes, Windows makes the game the active one again.
+ * Covers one screen with a page on which the player uses the mouse: 'picker' to draw the frame, 'placer' to move the bubbles. Unlike the overlays it becomes
+ * the active window: a game that turns the view with the mouse only lets go of it when another window does. When it closes, Windows makes the game the active one again.
  */
-export function pick(display) {
+export function cover(display, name) {
   const w = new BrowserWindow({
     ...display.bounds, show: false, frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true,
     hasShadow: false, thickFrame: false, alwaysOnTop: true, title: 'LocalTongue', enableLargerThanScreen: true, webPreferences: secure,
   });
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setContentProtection(true);
-  w.loadFile(page('picker', 'picker.html')).then(() => { w.setBounds(display.bounds); w.show(); w.focus(); });
+  w.loadFile(page('picker', `${name}.html`)).then(() => { w.setBounds(display.bounds); w.show(); w.focus(); });
   return w;
 }
 

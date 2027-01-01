@@ -24,6 +24,7 @@ test('repairs I and l only where one of them makes no word', () => {
   assert.equal(repair('でした....トカゲ達が…'), 'でした……トカゲ達が…');
   assert.equal(repair('Hm…… no.'), 'Hm... no.');
   assert.equal(repair('Owņer: Zażółć gęślą jaźń, Đường phố, İstanbul, señor, cœur'), 'Owner: Zażółć gęślą jaźń, Đường phố, İstanbul, señor, cœur');
+  assert.equal(repair('You are tøø anxious. Ønly møre places!'), 'You are too anxious. Only more places!', 'a word in italics');
   assert.equal(repair("L'ami de l'école, l'dée"), "L'ami de l'école, l'dée");
   assert.equal(repair('XI. Kapitel, WILL, Illinois'), 'XI. Kapitel, WILL, Illinois');
 });

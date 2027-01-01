@@ -15,7 +15,7 @@ const fresh = () => ({
   under: () => null, questions: 0, answerTime: 1, // the window under the text, if Windows says so; how often it was asked, and how long it takes to answer
   translate: (text) => text.replace(/[\p{L}\p{N}]+/gu, '<$&>'), requests: [], // what the engine makes of a text, and which texts it was given
   spoken: [], told: [], // what is said in the next pieces of sound; which language the speech model was told each time
-  sent: [], handlers: new Map(), keys: new Map(), worker: null,
+  sent: [], handlers: new Map(), keys: new Map(), worker: null, opened: [], // opened: every window, in the order in which they were made
 });
 export const world = fresh();
 export const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,13 +33,13 @@ class Contents extends EventEmitter {
   postMessage() {} reload() {} setWindowOpenHandler() {}
 }
 export class BrowserWindow extends EventEmitter {
-  constructor({ x = 0, y = 0, width = 0, height = 0 }) { super(); Object.assign(this, { bounds: { x, y, width, height }, visible: false, dead: false, webContents: new Contents(this) }); }
+  constructor({ x = 0, y = 0, width = 0, height = 0 }) { super(); Object.assign(this, { bounds: { x, y, width, height }, visible: false, dead: false, webContents: new Contents(this) }); world.opened.push(this); }
   async loadFile() { await wait(1); this.webContents.emit('did-finish-load'); this.emit('ready-to-show'); }
   getBounds() { return this.bounds; } setBounds(bounds) { this.bounds = bounds; }
   isVisible() { return this.visible; } show() { this.visible = true; } showInactive() { this.visible = true; } hide() { this.visible = false; }
   isDestroyed() { return this.dead; } destroy() { this.dead = true; this.visible = false; this.emit('closed'); }
-  isFocused() { return Boolean(this.focused); } isMinimized() { return false; } getMediaSourceId() { return 'window:7:0'; }
-  moveTop() {} focus() {} restore() {} minimize() {} setIgnoreMouseEvents() {} setAlwaysOnTop() {} setContentProtection() {}
+  isFocused() { return Boolean(this.focused); } isMinimized() { return Boolean(this.small); } getMediaSourceId() { return 'window:7:0'; }
+  moveTop() {} focus() { this.emit('focus'); } restore() { this.small = false; } minimize() { this.small = true; } setIgnoreMouseEvents(through) { this.through = through; } setAlwaysOnTop() {} setContentProtection() {}
 }
 const display = { id: 1, scaleFactor: 1, bounds: { x: 0, y: 0, width: 1920, height: 1080 } };
 export const screen = { getAllDisplays: () => [display], getPrimaryDisplay: () => display, getDisplayNearestPoint: () => display, getCursorScreenPoint: () => ({ x: 1, y: 1 }), dipToScreenPoint: (point) => point };

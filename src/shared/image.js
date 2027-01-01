@@ -133,6 +133,17 @@ function around({ data, width, height }, box, pad, others = []) {
   return { x0, x1, y0, y1, bg, same, spread: spread / (edge[0].length * 3), kept: edge[0].length / all };
 }
 
+/** That edge, drawn in above and below the text as far as another row of text reaches into it. */
+function between(r, box, others) {
+  let { y0, y1 } = r;
+  for (const o of others) {
+    if (o.x >= r.x1 || o.x + o.w <= r.x0) continue;
+    if (o.y + o.h / 2 < box.y) y0 = Math.max(y0, Math.min(Math.floor(box.y), Math.ceil(o.y + o.h)));
+    if (o.y + o.h / 2 > box.y + box.h) y1 = Math.min(y1, Math.max(Math.ceil(box.y + box.h), Math.floor(o.y)));
+  }
+  return { ...r, y0, y1 };
+}
+
 /** Characters with a stroke along all four sides. Between U+56D7 and U+571E stand all those with a frame around them. */
 const CLOSED = /^[ロ口日曰目田四西酉面画函冒昌晶吕呂留\u56d7-\u571e]$/u;
 /**
@@ -251,13 +262,14 @@ export function textColors(img, box, others = []) {
   const pads = [Math.max(2, Math.round(box.h * 0.12)), 0, -Math.round(box.h * 0.1)], tries = [around(img, box, pads[0])];
   // Where rows stand close together, the edge runs through the letters of the next one. They say nothing about the ground of this one.
   const near = tries[0].spread > EVEN ? others.filter((o) => o.x < tries[0].x1 && o.x + o.w > tries[0].x0 && o.y < tries[0].y1 && o.y + o.h > tries[0].y0) : [], own = near.length ? around(img, box, pads[0], near) : null;
-  if (own?.kept > 0.5 && own.spread <= EVEN) tries[0] = own;
+  // Of a row between two others only the edge at the left and at the right is left. That is enough if it shows one colour.
+  if (own?.kept > 0.5 ? own.spread <= EVEN : own?.kept > 0.25 && own.spread <= 5) tries[0] = own;
   while (tries.at(-1).spread > EVEN && tries.length < pads.length) tries.push(around(img, box, pads[tries.length]));
   // It may also run along a frame or beside the end of a bar for the most part.
   if (tries.length === 1 && tries[0].spread > 11) { const closer = around(img, box, 0); if (closer.spread <= 5 && closer.bg.some((v, k) => Math.abs(v - tries[0].bg[k]) > 35)) tries.push(closer); }
   // A bar behind a selected entry may be hardly larger than the letters. Then that edge lies outside of it, and only further in the colour of the bar appears.
   const closer = () => [0.1, 0.16, 0.22].map((k) => around(img, box, -Math.round(box.h * k))).filter((r) => r.same > 0.5).map((r) => r.bg);
-  const inner = (tries.length === 1 || tries.at(-1).spread > EVEN) && tries[0].spread < 45 && box.w > 0.8 * box.h ? behind(img, tries[0], closer(), box.text) : null;
+  const inner = (tries.length === 1 || tries.at(-1).spread > EVEN) && tries[0].spread < 45 && box.w > 0.8 * box.h ? behind(img, between(tries[0], box, others), closer(), box.text) : null;
   if (inner?.bar) tries.push({ ...around(img, box, -Math.round(box.h * 0.1)), bg: inner.bg, spread: Math.min(tries[0].spread, 11) });
   const tight = tries.length > 1 && tries.at(-1).spread <= EVEN; // there is no more room around the letters
   const { bg, spread, ...edge } = tight ? tries.at(-1) : tries[0];

@@ -25,6 +25,13 @@ const serve = (req, res, { cutAt = Infinity, body = data } = {}) => {
   if (to - from > cutAt) { res.write(body.subarray(from, from + cutAt)); setTimeout(() => res.destroy(), 20); } else res.end(body.subarray(from, to));
 };
 
+test('the template of the conversation ends where the answer begins', async () => {
+  const text = await readFile(new URL(`../src/main/${MODELS.translation.template}`, import.meta.url), 'utf8');
+  // Without an else: llama.cpp finds out how an answer begins by comparing the text with and without this last part.
+  assert.ok(text.endsWith('{% if add_generation_prompt %}<｜hy_Assistant｜>{% endif %}'));
+  assert.ok(text.includes("{% elif message['role'] == 'assistant' %}<｜hy_Assistant｜>{{ message['content'] }}<｜hy_place▁holder▁no▁2｜>"));
+});
+
 test('resumes after broken connections and checks the sum', async () => {
   let requests = 0;
   await withServer((q, r) => { requests++; serve(q, r, { cutAt: 1_300_000 }); }, async (url, dir) => {

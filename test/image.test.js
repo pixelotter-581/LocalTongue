@@ -51,6 +51,29 @@ test('the letters of the next row do not pass for the border of a button', () =>
   assert.deepEqual([close.bg, close.fg, close.tight], [alone.bg, alone.fg, alone.tight]);
 });
 
+test('letters of the rows above and below do not hide a bar', () => {
+  // Measured on a display at 125 %: a question, "はい" in a bar and "いいえ" right below. The tails of the question and the tops of the last row reach into the edge around the middle one.
+  const width = 400, height = 240, ground = [13, 16, 26], letters = [255, 255, 255], blue = [59, 90, 168];
+  const question = { x: 50.9, y: 86.9, w: 310.2, h: 37.8 }, yes = { x: 54.1, y: 125.6, w: 82, h: 52.9, text: 'はい' }, no = { x: 55.5, y: 175.8, w: 93.9, h: 44.1 }, rows = [question, yes, no];
+  /** step: from one stroke of the other rows to the next. Few of them only make the bar look too low, many spoil the colour of the edge. */
+  const draw = (step, top = 0, bottom = 0, left = 53, right = 130) => {
+    const data = new Uint8ClampedArray(width * height * 4), fill = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); };
+    fill(0, 0, width, height, ground); fill(left, top, right, bottom, blue);
+    for (let x = 54; x < 350; x += step) fill(x, 92, x + 4, 121, letters);
+    for (const x of [66, 80, 96, 112]) fill(x, 138, x + 5, 166, letters);
+    for (let x = 64; x < 140; x += step) fill(x, 183, x + 4, 212, letters);
+    return { data, width, height };
+  };
+  for (const step of [14, 26]) {
+    for (const bar of [[129, 175], [131, 172], [127, 176], [129, 175, 20, 380], [129, 175, 40, 138]]) for (const [dx, dy] of [[0, 0], [-1, 0.5], [0.6, -0.7]]) {
+      const c = textColors(draw(step, ...bar), { ...yes, x: yes.x + dx, y: yes.y + dy }, [question, no]);
+      assert.deepEqual([c.bg, c.fg, c.tight], [blue, letters, true], `strokes every ${step}, bar ${bar}, box moved by ${dx}, ${dy}`);
+    }
+    // Without a bar each of them stays on the ground that all three share.
+    for (const row of rows) { const c = textColors(draw(step), row, rows.filter((o) => o !== row)); assert.deepEqual([c.bg, c.fg, c.tight], [ground, letters, false], `strokes every ${step}, no bar`); }
+  }
+});
+
 test('a bar that closely fits the text is its background', () => {
   const width = 300, height = 120, data = new Uint8ClampedArray(width * height * 4);
   const fill = (x0, y0, x1, y1, c) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) data.set([...c, 255], (y * width + x) * 4); };

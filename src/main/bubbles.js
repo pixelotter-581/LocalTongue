@@ -22,7 +22,7 @@ export class Bubbles {
    * @param {() => string} [o.target]  the player's language
    */
   constructor({ translate, show, said = () => {}, failed = () => {}, idle = () => {}, target = () => 'en', now = () => performance.now() }) {
-    Object.assign(this, { translate, show, said, failed, idle, target, now, count: 0 });
+    Object.assign(this, { translate, show, said, failed, idle, target, now, count: 0, hurry: 0 });
     this.clear();
   }
 
@@ -121,11 +121,16 @@ export class Bubbles {
     return [...new Set(this.standing.map((p) => p.part))].filter((part) => part.out).map((part) => ({ text: part.text, row: part.row, n: part.pieces.reduce((n, p) => n + p.n, 0), of: part, out: part.out }));
   }
 
-  /** Resolves when nothing waits for its translation any more. */
-  async rest() { await this.work; }
+  /** Resolves when nothing waits for its translation any more. hurry: the player waits for that, because a menu comes next. It counts as one more line that waits. */
+  async rest({ hurry = false } = {}) {
+    this.hurry += hurry;
+    try { await this.work; } finally { this.hurry -= hurry; }
+  }
+
+  get #waiting() { return this.queue.length + Math.min(1, this.hurry); }
 
   #next() {
-    const at = this.now(), spare = (p, i) => !p.bubble.standing && i < this.queue.length - 1 && (i < this.queue.length - WAITING || at - p.bubble.left > STALE);
+    const at = this.now(), spare = (p, i) => !p.bubble.standing && i < this.#waiting - 1 && (i < this.#waiting - WAITING || at - p.bubble.left > STALE);
     for (let p; (p = this.queue.find(spare));) { this.#drop(p); this.#show(p.bubble); } // its bubble may say something else as well, and must not wait for this
     return this.queue.shift();
   }
@@ -140,7 +145,7 @@ export class Bubbles {
           if (signal.aborted) return;
           Object.assign(part, { now });
           bubble.name = name;
-          if (this.queue.length && !bubble.standing && this.now() - Math.max(began, bubble.left) > STALE) { this.#drop(part); this.#show(bubble); } else if (!part.before) this.#show(bubble);
+          if (this.#waiting && !bubble.standing && this.now() - Math.max(began, bubble.left) > STALE) { this.#drop(part); this.#show(bubble); } else if (!part.before) this.#show(bubble);
         };
         const got = await this.translate({ text, speaker: bubble.speaker, corrects, signal, onText });
         if (!got || signal.aborted) continue;

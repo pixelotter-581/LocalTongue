@@ -12,6 +12,7 @@ export const DEFAULTS = {
   look: 'bubble',        // bubble: beside the text, the newest pushes the others up; blend: over the original in its colours; plate: dark plate; below: under the box
   bubbleBackground: 0.62, // 0 .. 1; white letters stay readable on it even in front of a white scene (contrast 6 to 1)
   bubblePace: 1,         // 0.5 .. 3: how long a bubble stays, compared with the usual time to read it
+  bubblePlace: null,     // where the player wants the bubbles, see shared/place.js; null: above the text
   textSize: 1,           // 0.75 .. 2
   subtitleSize: 1,       // 0.75 .. 2
   subtitleBackground: 0.72, // 0 .. 1
@@ -28,6 +29,7 @@ const RULES = {
   target: (v) => v === '' || Object.hasOwn(LANGUAGES, v), source: (v) => v === 'auto' || Object.hasOwn(LANGUAGES, v), uiLanguage: (v) => typeof v === 'string',
   voices: (v) => typeof v === 'boolean', look: (v) => ['bubble', 'blend', 'plate', 'below'].includes(v),
   bubbleBackground: (v) => v >= 0 && v <= 1, bubblePace: (v) => v >= 0.5 && v <= 3,
+  bubblePlace: (v) => v === null || (typeof v === 'object' && [v.x, v.y].every((n) => n >= 0 && n <= 1) && ['left', 'centre', 'right'].includes(v.side) && ['top', 'bottom'].includes(v.edge)),
   textSize: (v) => v >= 0.5 && v <= 3, subtitleSize: (v) => v >= 0.5 && v <= 3, subtitleBackground: (v) => v >= 0 && v <= 1,
   showOriginal: (v) => typeof v === 'boolean', threads: (v) => Number.isInteger(v) && v >= 0 && v <= 64,
   visibleInRecordings: (v) => typeof v === 'boolean', hotkeys: (v) => v && typeof v === 'object',

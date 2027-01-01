@@ -219,3 +219,29 @@ test('a very long text that has gone does not hold up the others for ever', asyn
     assert.equal([...shown.values()].at(-1).text, `<Another letter that nobody wants to read, number ${gone}.>`);
   }
 });
+
+test('a menu does not wait for what has long gone', async () => {
+  const words = [], asked = [];
+  const { bubbles, shown, later } = stage({ translate: ({ text, signal, onText }) => new Promise((resolve) => {
+    asked.push(text);
+    signal.addEventListener('abort', () => resolve(null));
+    words.push(() => onText(`<${text.slice(0, 9)}`, ''), () => resolve({ text: `<${text}>`, name: '' }));
+  }) });
+  let free = false;
+  const menu = () => { free = false; bubbles.rest({ hurry: true }).then(() => { free = true; }); };
+  bubbles.line({ text: 'A letter that nobody wants to read, page after page after page.' });
+  later(1000); bubbles.gone(); menu();
+  later(4800); words[0](); await wait(5);
+  assert.equal(free, false, 'it is given some time');
+  later(400); words[0](); await wait(5);
+  assert.deepEqual([free, [...shown.values()][0].text], [true, ''], 'no half sentence stays behind');
+  // The same with a line that has not even been begun.
+  bubbles.line({ text: 'Who goes there?' }); later(100); bubbles.gone();
+  bubbles.line({ text: 'Nobody.' }); later(100); bubbles.gone(); menu();
+  later(5500); words.at(-1)(); await wait(5);
+  assert.deepEqual([free, asked.slice(1)], [true, ['Who goes there?']]);
+  // Without a menu nothing is in a hurry any more.
+  bubbles.line({ text: 'Another letter that nobody wants to read.' }); bubbles.gone();
+  later(60_000); words.at(-2)(); words.at(-1)(); await wait(5);
+  assert.equal([...shown.values()].at(-1).text, '<Another letter that nobody wants to read.>');
+});

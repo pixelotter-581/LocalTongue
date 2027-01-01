@@ -12,6 +12,7 @@ LocalTongue itself is free software under the [GPL-3.0-or-later](LICENSE). It is
 | [Silero VAD](https://github.com/snakers4/silero-vad) 6 | notices when somebody speaks | MIT | yes, unchanged |
 | [Ren'Py](https://www.renpy.org/) | wording of common menu entries in twelve languages (part of `src/shared/menu.js`) | MIT | as text |
 | [Tencent Hy-MT3 1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B) | translates | Apache-2.0 | no, the program downloads it from the publisher |
+| The same model's conversation template (`src/main/hy-mt3.jinja`) | puts a conversation into the form the model knows | Apache-2.0, [text](licenses/Apache-2.0.txt) | as text, changed: without the sign at the end when no answer follows |
 | [Cohere Transcribe 2 Nano](https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF) | writes down spoken lines | Apache-2.0 | no, the program downloads it when voices are first switched on |
 
 ## MIT licence

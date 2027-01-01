@@ -10,10 +10,15 @@ import { behind, carryOver, paired, telling, together, units } from '../shared/s
 // Always the likeliest word. The model card suggests drawing lots (temperature 0.7), but on 2,100 lines from games in five directions that was a little worse
 // (COMET-22 by 0.23, 95 % range 0.02 to 0.44; MetricX-24 by 0.05, 0.00 to 0.11).
 const SAMPLING = { temperature: 0, repeat_penalty: 1.05 };
+// After the conversation has been shortened, what is kept stands further down in the engine's memory than it should. With this it is moved up there, not read again.
+// That needs the engine's option -ctk f16: with q8_0 llama.cpp b13368 writes nothing but "3333" afterwards.
+const MOVE = { n_cache_reuse: 16 };
 const OMIT_I = ['ja', 'ko', 'zh'];
 const MAX_HISTORY = 14; // lines kept in the running conversation before it starts over...
 const MAX_TOKENS = 1000; // ...or roughly this much text...
 const KEEP_HISTORY = 4; // ...with this many
+const PAUSE = 15_000; // ms without a new line: the player looks around or has stopped
+const PUT_OFF = 2; // so often a conversation is shortened without listing people who are new
 const CAST = 12; // people listed at the top of the conversation
 const OTHER_LETTERS = new Set(['zh', 'zh-TW', 'ja', 'ko', 'ru', 'uk', 'ar', 'th']); // languages that write foreign names in their own letters
 
@@ -35,8 +40,10 @@ export function mentions(text, name) {
 
 export class Translator extends EventEmitter {
   /** @param {{ stream: (messages, options) => AsyncIterable<string> }} engine */
-  constructor(engine, { target = 'en', cacheSize = 4000 } = {}) {
+  constructor(engine, { target = 'en', cacheSize = 4000, pause = PAUSE } = {}) {
     super();
+    this.pause = pause;
+    this.lines = 0; // how many are being translated
     this.engine = engine;
     this.target = target;
     this.source = ''; // the language of the game, once known
@@ -49,8 +56,7 @@ export class Translator extends EventEmitter {
 
   /** Forget the conversation, for example when another game starts. */
   reset({ game = '', names = new Map(), terms = [] } = {}) {
-    this.history = [];
-    this.cast = null;
+    this.forget();
     this.self = '';
     this.words = new Map(); // words that may be names, as spelled in the dialogue
     this.untranslated = new Set(); // names the model has left in Latin letters
@@ -62,7 +68,7 @@ export class Translator extends EventEmitter {
   }
 
   /** Start over at the next line. */
-  forget() { this.history = []; this.cast = null; }
+  forget() { clearTimeout(this.quiet); Object.assign(this, { history: [], cast: null, late: 0 }); }
 
   /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
   corrected() { this.forget(); this.cache.clear(); this.#clearBox(); }
@@ -180,7 +186,7 @@ export class Translator extends EventEmitter {
     this.preparing?.abort();
     const stop = this.preparing = new AbortController();
     const { messages } = this.#script({ text: '' });
-    try { for await (const _ of this.engine.stream(messages, { max_tokens: 1, temperature: 0, signal: stop.signal })) break; } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
+    try { for await (const _ of this.engine.stream(messages, { ...MOVE, max_tokens: 1, temperature: 0, signal: stop.signal })) break; } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
   }
 
   setTarget(target) {
@@ -268,7 +274,13 @@ export class Translator extends EventEmitter {
    * heard: it was spoken, so nobody knows by whom; in a text without a name it is the main character.
    * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled, or { lost: true } if of several messages below each other fewer have come back.
    */
-  async line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
+  async line(line) {
+    clearTimeout(this.quiet);
+    this.lines++;
+    try { return await this.#line(line); } finally { this.lines--; this.#later(); }
+  }
+
+  async #line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
     const started = performance.now();
     const whole = text, bare = unwrap(text), [left, right] = signs(bare, this.target);
     text = bare.text;
@@ -291,7 +303,7 @@ export class Translator extends EventEmitter {
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
     try {
-      for await (const piece of this.engine.stream(messages, { ...SAMPLING, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
+      for await (const piece of this.engine.stream(messages, { ...SAMPLING, ...MOVE, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
         answer += piece;
         const now = shown();
         if (now.text) onText?.(left + tidy(now.text, this.target, rows), this.names.get(speaker)?.to || now.name || speaker);
@@ -358,12 +370,23 @@ export class Translator extends EventEmitter {
     if (last && last.speaker === speaker && sameLine(last.text, text)) return;
     if (last && last.speaker === speaker && text.length > last.text.length && text.startsWith(last.text)) this.history.pop(); // the rest of a line that paused halfway
     this.history.push(line);
-    // Starting over costs one longer reading, so it happens rarely and drops a lot at once.
     if (this.history.length > MAX_HISTORY || this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0) > MAX_TOKENS) {
+      // The engine only forgets what is dropped if the list at the top stays as it is. Otherwise it reads the list and all that is kept once more, which takes
+      // a weak laptop several seconds. So another order alone is no reason, and somebody new has to wait for a pause, but not for ever.
+      const { cast } = this, listed = (p) => cast?.some((q) => ['name', 'to', 'gender'].every((key) => q[key] === p[key]));
       this.cast = null;
-      this.#people();
+      const late = this.#people().every(listed) ? 0 : this.late + 1;
+      if (late > PUT_OFF) this.late = 0; else Object.assign(this, { cast, late });
       this.history = this.history.slice(-KEEP_HISTORY);
       this.prepare();
     }
+  }
+
+  /** Nothing has been said for a while: time to list those who are new. */
+  #later() {
+    clearTimeout(this.quiet);
+    if (!this.late || this.lines) return;
+    this.quiet = setTimeout(() => { Object.assign(this, { cast: null, late: 0 }); this.prepare(); }, this.pause);
+    this.quiet.unref?.();
   }
 }

@@ -107,6 +107,6 @@ test('a kind of picture that cannot be copied is drawn', async () => {
   copies = false;
   text = 'The door is open now.';
   assert.ok(await until(() => lines().at(-1) === text));
-  assert.ok(drawn > 3);
+  assert.ok(await until(() => drawn > 3), 'and goes on after the last refusal');
   assert.ok(!events.some((e) => e.type === 'capture-failed'));
 });

@@ -70,6 +70,40 @@ test('what is said joins the bubbles beside the text, and stands where subtitles
   await call('action', 'voices', false);
 });
 
+test('a change of the text size shows at once, also when no line stands there', async () => {
+  await begin();
+  appears('Hello there, traveller!');
+  assert.ok(await done(1));
+  const last = () => world.sent.findLast((m) => m.channel === 'bubble' && m.data), was = last().data.size, high = last().window.bounds.y, times = (n) => () => Math.abs(last().data.size / was - n) < 0.01;
+  await call('settings', { textSize: 1.5 });
+  assert.ok(await until(() => bubbles().length === 2 && bubbles().every((b) => Math.abs(b.size / was - 1.5) < 0.01)), `the line on display and a sample: ${JSON.stringify(bubbles())}`);
+  assert.deepEqual(texts().sort(), [t('Hello there, traveller!'), 'Text size']);
+  // Whoever changes it has often another window in front of the game. The text in there is none of the game's, and the sample stands where the next line will be.
+  await wait(1050); // by then the look of the game's own text is known
+  vanishes();
+  Object.assign(world, { windows: [BROWSER, GAME], under: () => BROWSER });
+  appears('Winter sale until 4 January', { fg: [10, 10, 10], size: 14 });
+  await wait(60);
+  await call('settings', { textSize: 2 });
+  assert.ok(await until(() => bubbles().length === 3), JSON.stringify(texts()));
+  assert.ok(times(2)() && last().data.done && last().data.text === 'Text size', JSON.stringify(last().data));
+  assert.ok(Math.abs(last().window.bounds.y - high) < 1);
+  // Nothing is framed at all: it stands where subtitles do.
+  await call('action', 'watch', false);
+  await call('settings', { textSize: 1 });
+  assert.ok(await until(() => bubbles().length === 1 && texts()[0] === 'Text size'), JSON.stringify(texts()));
+  const { bounds } = last().window, small = last().data.size;
+  assert.ok(bounds.y + bounds.height > 0.95 * 1080 && small > 0.02 * 1080 && small < 0.037 * 1080, `${small} ${JSON.stringify(bounds)}`);
+  await call('settings', { textSize: 2 });
+  assert.ok(await until(() => Math.abs(last().data.size / small - 2) < 0.01));
+  // Another look shows it on the line itself, or not at all.
+  await call('settings', { look: 'blend' });
+  const { length } = bubbles();
+  await call('settings', { textSize: 1 });
+  await wait(30);
+  assert.equal(bubbles().length, length);
+});
+
 test('another look takes the bubbles away and shows the line in its place', async () => {
   await begin();
   appears('Hello there, traveller!');
@@ -95,6 +129,90 @@ test('a frame at the top of the screen gets its bubbles below, and one over the 
   m = world.sent.findLast((x) => x.channel === 'bubble');
   const { y, height } = m.window.bounds;
   assert.ok(!m.data.below && y + height < 900 && y + height > 860, JSON.stringify(m.window.bounds));
+});
+
+/** Where the newest message puts the bubbles. */
+const berth = () => { const { data, window } = world.sent.findLast((m) => m.channel === 'bubble' && m.data), { x, y, width, height } = window.bounds; return { ...data, window, left: x, edge: x + width, top: y, foot: y + height }; };
+const near = (a, b) => Math.abs(a - b) < 2;
+const whereabouts = () => { const { window, ...rest } = berth(); return JSON.stringify(rest); };
+
+test('the bubbles stand where the player has put them, those of voices as well', async () => {
+  await begin({ bubblePlace: { x: 0.98, y: 0.5, side: 'right', edge: 'bottom' } });
+  appears('Hello there, traveller!');
+  assert.ok(await done(1));
+  const there = () => near(berth().edge, 0.98 * 1920) && near(berth().foot, 0.5 * 1080) && berth().right;
+  assert.ok(there() && !berth().below && !berth().centred, whereabouts());
+  const { window } = berth();
+  vanishes();
+  await call('action', 'voices', true);
+  says('Somebody is following us.', 1500);
+  assert.ok(await until(() => texts().includes(t('Somebody is following us.'))) && there());
+  await call('action', 'watch', false); // nothing is framed any more
+  says('Run, as fast as you can!', 1500);
+  assert.ok(await until(() => texts().includes(t('Run, as fast as you can!'))) && there());
+  assert.equal(berth().window, window, 'in one window, so that they push each other up');
+  await call('action', 'voices', false);
+  assert.deepEqual(bubbles(), []);
+});
+
+test('the bubbles are moved from the settings only, and go back above the text if the player wants it', async () => {
+  await begin();
+  appears('Hello there, traveller!');
+  assert.ok(await done(1));
+  const ui = world.sent.findLast((m) => m.channel === 'state').window, overlay = berth().window, saved = async () => (await call('init')).settings.bubblePlace, keys = [...world.keys.keys()];
+  /** The button in the settings: the page is open when Escape is listened to. */
+  const open = async () => { const end = call('place-bubbles'); assert.ok(await until(() => world.keys.has('Escape'))); return { end, page: world.opened.at(-1) }; };
+  let { end, page } = await open();
+  const { place, frame, size } = await call('placer');
+  assert.ok(near(place.x * 1920, berth().left) && near(place.y * 1080, berth().foot) && place.side === 'left' && place.edge === 'bottom', `it begins where they stand now: ${JSON.stringify(place)}`);
+  assert.deepEqual([frame.x, frame.y, size, overlay.visible, ui.small], [0.1, 0.7, berth().size, false, true]);
+  await call('picked', { x: 0, y: 0, w: 1, h: 1 }); // this belongs to another page
+  const middle = { x: 0.5, y: 0.45, side: 'centre', edge: 'bottom' }, corner = { x: 0.01, y: 0.02, side: 'left', edge: 'top' };
+  await call('placed', middle, false);
+  assert.equal(await saved(), null, 'not before the player has finished');
+  await call('placed', null, true);
+  assert.deepEqual((await end).bubblePlace, middle);
+  assert.ok(page.dead && !ui.small && !world.keys.has('Escape'));
+  assert.ok(await until(() => overlay.visible && bubbles().length === 1 && bubbles()[0].done && near(berth().foot, 0.45 * 1080)), 'the line on display shows it at once');
+  assert.ok(berth().centred && near((berth().left + berth().edge) / 2, 960));
+  // Escape leaves it as it was, and so does a place that makes no sense.
+  ({ end } = await open());
+  await call('placed', corner, false);
+  world.keys.get('Escape')();
+  assert.deepEqual((await end).bubblePlace, middle);
+  ({ end } = await open());
+  await call('placed', { x: 7, y: 0.5, side: 'left', edge: 'top' }, true);
+  assert.deepEqual((await end).bubblePlace, middle);
+  // Another window comes to the front, such as the game: that ends it, and the last place counts. But not in the first moment, when windows still change places.
+  ({ end, page } = await open());
+  assert.ok(await until(() => page.visible));
+  page.emit('blur');
+  await call('placed', corner, false);
+  await wait(1050);
+  assert.ok(!page.dead);
+  page.emit('blur');
+  assert.deepEqual((await end).bubblePlace, corner);
+  assert.ok(page.dead && ui.small, 'our own window stays away then');
+  assert.ok(await until(() => bubbles().length === 1 && berth().below && near(berth().top, 0.02 * 1080)));
+  // During a game: no key for it, every click goes through, and the page has nothing to say any more.
+  await call('placed', middle, true);
+  assert.deepEqual([await saved(), [...world.keys.keys()], overlay.through], [corner, keys, true]);
+  await call('settings', { bubblePlace: null });
+  assert.ok(await until(() => bubbles().length === 1 && !berth().below && near(berth().foot, 0.7 * 1080 - 6)), whereabouts());
+});
+
+test('bubbles that recordings show keep out of the frame, wherever the player has put them', async () => {
+  const region = { displayId: 1, x: 0.1, y: 0.4, w: 0.8, h: 0.2, game: 'My Game', sure: true };
+  for (const [place, test] of [
+    [{ x: 0.2, y: 0.9, side: 'left', edge: 'bottom' }, () => near(berth().top, 0.6 * 1080) && near(berth().foot, 0.9 * 1080)], // below it
+    [{ x: 0.2, y: 0.1, side: 'left', edge: 'top' }, () => near(berth().top, 0.1 * 1080) && near(berth().foot, 0.4 * 1080)], // above it
+    [{ x: 0.5, y: 0.55, side: 'centre', edge: 'bottom' }, () => near(berth().foot, 0.4 * 1080 - 6)], // in the middle of it: then above the text
+  ]) {
+    await begin({ region, visibleInRecordings: true, bubblePlace: place });
+    appears('Hello there, traveller!');
+    assert.ok(await done(1));
+    assert.ok(test(), `${JSON.stringify(place)} ${whereabouts()}`);
+  }
 });
 
 test('answers that the player has picked at once go again, and so does the half translated list', async () => {

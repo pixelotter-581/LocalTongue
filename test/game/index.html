@@ -31,6 +31,7 @@ ipcRenderer.on('play', async (_e, { lines, style, pause, speed, voices, volume, 
   document.getElementById('box').className = style; document.getElementById('box').style.height = `${tall}px`;
   const b = document.getElementById('box').getBoundingClientRect();
   log('start', { box: { x: bounds.x + b.x, y: bounds.y + b.y, w: b.width, h: b.height }, scale: devicePixelRatio });
+  addEventListener('pointerdown', (e) => log('click', { x: e.screenX, y: e.screenY })); // does a click on a translation reach the game?
   await wait(1500);
   if (voices.length) {
     const a = new AudioContext(), out = a.createGain(); out.gain.value = volume; out.connect(a.destination);

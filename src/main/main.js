@@ -7,6 +7,7 @@ import { alreadyIn, fromLocale, guessSource, LANGUAGES, script } from '../shared
 import { withoutLetters } from '../shared/backdrop.js';
 import { readScreen, sameLine, similarity } from '../shared/layout.js';
 import { menuWord } from '../shared/menu.js';
+import { areaAt, outside } from '../shared/place.js';
 import { colon } from '../shared/prompt.js';
 import { Bubbles } from './bubbles.js';
 import { Conversation } from './conversation.js';
@@ -20,7 +21,7 @@ import { LlamaServer } from './llama.js';
 import { MODELS, ModelStore } from './models.js';
 import { Settings } from './settings.js';
 import { Translator } from './translator.js';
-import { createCaptureWindow, createMainWindow, displayById, ours, Overlay, pick } from './windows.js';
+import { cover, createCaptureWindow, createMainWindow, displayById, ours, Overlay } from './windows.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 app.setName('LocalTongue');
@@ -74,9 +75,10 @@ async function translationEngine() {
   if (!state.models.translation) throw Object.assign(new Error('no model'), { quiet: true });
   if (!mainEngine) {
     const n = String(threads());
+    // -ctk f16 is 31 MB more than q8_0, and MOVE in translator.js needs it.
     mainEngine = new LlamaServer({
       exe: engineExe, log: path.join(HOME, 'engine.log'), pidFile: path.join(HOME, 'engine.pid'),
-      args: ['-m', store.path(MODELS.translation.files[0]), '-t', n, '-tb', n, '-c', '2048', '-np', '4', '--kv-unified', '-ctk', 'q8_0', '-ctv', 'q8_0', '-fa', 'on', '-ub', '256', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
+      args: ['-m', store.path(MODELS.translation.files[0]), '--chat-template-file', path.join(ROOT, 'src', 'main', MODELS.translation.template), '-t', n, '-tb', n, '-c', '2048', '-np', '4', '--kv-unified', '-ctk', 'f16', '-ctv', 'q8_0', '-fa', 'on', '-ub', '256', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
     });
     mainEngine.on('state', (s) => update({ engine: s, ...(s === 'ready' ? { error: '' } : {}) }));
     mainEngine.on('failed', (message) => update({ engine: 'failed', error: message }));
@@ -247,7 +249,7 @@ async function nextBubble(event) {
     if (!event.answers) { retire(before, mistaken); bubbles.line(mistaken ? { ...event, corrects: false } : event); return; }
     if (event.corrects && before?.chosen) me.instead = before.chosen.id; else retire(before);
     if (!event.answers.some((a) => a.said && bubbles.says(a.text))) { if (mistaken) bubbles.takeBack(); else bubbles.gone(); }
-    bubbles.rest().then(() => (current === me ? showAnswers(me) : null)).catch((e) => { me.failed = true; failed(e); });
+    bubbles.rest({ hurry: true }).then(() => (current === me ? showAnswers(me) : null)).catch((e) => { me.failed = true; failed(e); });
   };
   if (foreign(from)) { bubbles.gone(); retire(before); afterAll(me, from).then((yes) => yes && put()); } else put();
 }
@@ -256,6 +258,12 @@ async function nextBubble(event) {
 function retire(me, mistaken = false) { if (me?.chosen) drawBubble({ ...me.chosen, standing: false, done: true, ...(mistaken && { text: '' }) }); }
 
 let berth = null, heads = []; // where the bubbles stand; how high the last texts reached
+/** The place the player has given them, or null: then it follows from the text. What recordings show is read as well, so then they must not reach into the frame r. */
+function ownBerth(d, r) {
+  const place = settings.get('bubblePlace'), keepOut = r && settings.get('visibleInRecordings');
+  const bounds = place && (keepOut ? outside(areaAt(place, d), place.edge, r, 0.12 * d.height) : areaAt(place, d));
+  return bounds && { bounds, below: place.edge === 'top', centred: place.side === 'centre', right: place.side === 'right' };
+}
 /**
  * Just above the framed text, or below it where there is no room above. They only float up a little, so a third of the screen is enough for them. Only a
  * single one that is very long may become higher.
@@ -274,16 +282,16 @@ function berthFor(event) {
   // A little smaller than the game's own writing, for it must not become the main thing on the screen.
   const scale = settings.get('textSize'), size = Math.max(0.021 * d.height, Math.min(0.036 * d.height, 0.8 * usualSize(event.size) * k)) * scale;
   const y = Math.max(d.y, Math.min(d.y + d.height - height, below ? bottom + 6 : top - 6 - height));
-  const next = { bounds: { x, y, width, height }, limit: 0.34 * d.height, below, centred: Boolean(event.centred), size, scale };
+  const next = { ...(ownBerth(d, r) ?? { bounds: { x, y, width, height }, below, centred: Boolean(event.centred), right: false }), limit: 0.34 * d.height, size, scale, event };
   // Each line is measured a little differently. What stands there does not jump because of that.
-  const near = berth && ['below', 'centred', 'scale'].every((key) => berth[key] === next[key]) && Math.abs(size / berth.size - 1) < 0.08 && ['x', 'y', 'width', 'height'].every((key) => Math.abs(berth.bounds[key] - next.bounds[key]) < 0.7 * line);
+  const near = berth && ['below', 'centred', 'right', 'scale'].every((key) => berth[key] === next[key]) && Math.abs(size / berth.size - 1) < 0.08 && ['x', 'y', 'width', 'height'].every((key) => Math.abs(berth.bounds[key] - next.bounds[key]) < 0.7 * line);
   return near ? berth : next;
 }
 
 /** Without a text: take it away again. */
 async function drawBubble({ id, name = '', text, done, standing = false, again = false, keeps = false, lang = target() }, place = berth, overlay = dialogueOverlay) {
   if (!place) return;
-  const { bounds, ...look } = place;
+  const { bounds, event, ...look } = place;
   if (!timed.has(id)) { timed.add(id); timing('first', { bubble: id }); }
   await overlay.place(bounds);
   overlay.send('bubble', { id, name: name && `${name}${colon(lang)}`, text, done, standing, again, keeps, lang, ...look, background: settings.get('bubbleBackground'), pace: settings.get('bubblePace') });
@@ -428,7 +436,7 @@ async function frameText() {
   clearDialogue();
   if (state.screen) closeScreen();
   // On which window the frame lies has to be known the moment it is drawn, before the player goes on to another one. So what can tell is made ready now.
-  const finder = windowFinder(), windows = await openWindows() ?? [], w = pick(display);
+  const finder = windowFinder(), windows = await openWindows() ?? [], w = cover(display, 'picker');
   const area = await new Promise((resolve) => {
     globalShortcut.register('Escape', () => resolve(null));
     picking.resolve = resolve;
@@ -461,6 +469,42 @@ async function frameText() {
   front = new Front(game, true);
   settings.set({ region: { ...settings.get('region'), game: game.name, sure: true } });
   openGame(game.name);
+}
+
+/** Where the bubbles stand now, in the form in which a place of their own is kept. */
+function placeNow(d) {
+  const own = settings.get('bubblePlace'), region = settings.get('region');
+  if (own) return own;
+  if (berth) { const { bounds: b, below, centred } = berth; return { x: (centred ? b.x + b.width / 2 - d.x : b.x - d.x) / d.width, y: (below ? b.y - d.y : b.y + b.height - d.y) / d.height, side: centred ? 'centre' : 'left', edge: below ? 'top' : 'bottom' }; }
+  if (!region) return { x: 0.5, y: 0.97, side: 'centre', edge: 'bottom' };
+  return region.y < 0.2 ? { x: region.x, y: region.y + region.h, side: 'left', edge: 'top' } : { x: region.x, y: region.y, side: 'left', edge: 'bottom' };
+}
+
+/**
+ * The player moves the bubbles to another place. That is possible from the settings only, and there is no key for it on purpose: during a game nothing about
+ * them may take the mouse. So it also ends by itself, with the last place, as soon as another window comes to the front.
+ */
+async function placeBubbles() {
+  if (picking) return;
+  picking = { moving: true };
+  ui.minimize(); // the player wants to see the game's picture, not this window
+  await pause(350);
+  const overlays = [dialogueOverlay, voiceOverlay], w = cover(displayById(settings.get('region')?.displayId), 'placer');
+  for (const o of overlays) o.setHidden(true);
+  let back = true;
+  const place = await new Promise((resolve) => {
+    globalShortcut.register('Escape', () => resolve(null));
+    picking.resolve = resolve;
+    w.once('closed', () => resolve(null));
+    // A game may come to the front once more when our window makes way for this one. Only after that does it mean that the player has gone on.
+    w.once('focus', () => { const began = performance.now(); w.on('blur', () => { if (performance.now() - began < 1000) w.focus(); else { back = false; resolve(picking.place); } }); });
+  });
+  globalShortcut.unregister('Escape');
+  picking = null;
+  if (!w.isDestroyed()) w.destroy();
+  for (const o of overlays) o.setHidden(state.hidden);
+  if (place) settings.set({ bubblePlace: place });
+  if (back) { ui.restore(); ui.show(); ui.focus(); }
 }
 
 function setWatching(on) {
@@ -612,8 +656,13 @@ async function setVoices(on) {
   if (on) {
     tongue = new Tongue();
     speechEngine().catch(failed);
+    if (settings.get('bubblePlace')) dialogueOverlay.prepare(); // what is said stands there then
     note(say('voices.on'));
-  } else { for (const channel of ['subtitle', 'bubble']) voiceOverlay.send(channel, null); voiceEngine?.stop(); }
+  } else {
+    for (const channel of ['subtitle', 'bubble']) voiceOverlay.send(channel, null);
+    if (!state.watching) dialogueOverlay.send('bubble', null); // at a place of their own they stand there
+    voiceEngine?.stop();
+  }
 }
 
 function onSpeech({ wav, ms, prob, began, ended }) {
@@ -667,15 +716,16 @@ async function drawSubtitle(data) {
   if (settings.get('look') === 'bubble' && !data.note) {
     const spoken = { ...data, id: `voice ${data.id ?? `sample ${++voiceId}`}`, text: data.original ? `${data.text}\n${data.original}` : data.text, done: data.final };
     // While a text is framed, what is said joins the bubbles there. Otherwise it stands where subtitles usually do.
+    const own = ownBerth(d); // there they share one window with those of a text, or they would cover each other
     if (data.beside ?? (state.watching && berth)) await drawBubble(spoken);
-    else await drawBubble(spoken, { bounds: { x: d.x + d.width * 0.12, y: d.y + d.height * 0.64, width: d.width * 0.76, height: d.height * 0.33 }, limit: d.height * 0.33, centred: true, below: false, size: (d.height / 27) * 0.9 * settings.get('subtitleSize') }, voiceOverlay);
+    else await drawBubble(spoken, { ...(own ?? { bounds: { x: d.x + d.width * 0.12, y: d.y + d.height * 0.64, width: d.width * 0.76, height: d.height * 0.33 }, centred: true, below: false }), limit: d.height * 0.33, size: data.framed ? 0.027 * d.height * settings.get('textSize') : (d.height / 27) * 0.9 * settings.get('subtitleSize') }, own ? dialogueOverlay : voiceOverlay);
     return;
   }
   await voiceOverlay.place({ x: d.x + d.width * 0.12, y: d.y + d.height * 0.7, width: d.width * 0.76, height: d.height * 0.27 });
   // 1/27 of the height is 40 pixels on a 1080p screen, a usual size for games.
   voiceOverlay.send('subtitle', { size: (d.height / 27) * settings.get('subtitleSize'), background: settings.get('subtitleBackground'), lang: target(), ...data });
 }
-// Both are in the language of the interface. A sample looks like a subtitle, to show what has been set.
+// Both are in the language of the interface. A sample looks like a subtitle, to show what has been set. framed: as large as the bubble of a framed text usually is.
 const sample = (text, more) => drawSubtitle({ text, final: true, lang: uiLanguage(), ...more }), note = (text) => sample(text, { note: true });
 
 // ---------------------------------------------------------------- whole screen, once
@@ -881,12 +931,15 @@ settings.on('change', (changed) => {
   if (changed.includes('visibleInRecordings')) protectWindow();
   if (changed.includes('look') && settings.get('region')?.page) { const { page, ...region } = settings.get('region'); settings.set({ region }); } // whoever asks for bubbles gets them
   if (['look', 'visibleInRecordings'].some((key) => changed.includes(key))) applyCapture();
-  if (changed.includes('look')) { const before = current; current?.stop.abort(); current = null; translator.leave(); bubbles.clear(); for (const channel of ['bubble', 'dialogue']) dialogueOverlay.send(channel, null); voiceOverlay.send('bubble', null); if (before) showAgain(before); }
+  if (changed.includes('textSize') && berth) { const scale = settings.get('textSize'); berth = { ...berth, size: berth.size / berth.scale * scale, scale }; } // for whatever comes before the next line
+  if (changed.includes('bubblePlace') && berth) { const { event } = berth; berth = null; berth = berthFor(event); }
+  if (changed.includes('look') || (changed.includes('bubblePlace') && bubbly())) { const before = current; current?.stop.abort(); current = null; translator.leave(); bubbles.clear(); for (const channel of ['bubble', 'dialogue']) dialogueOverlay.send(channel, null); voiceOverlay.send('bubble', null); if (before) showAgain(before); }
   else if (['target', 'textSize', 'visibleInRecordings'].some((key) => changed.includes(key))) showAgain();
   if (changed.includes('subtitleSize')) sample(say('set.subSize'));
   else if (changed.includes('subtitleBackground')) sample(say('set.subBack'));
   else if (changed.includes('bubbleBackground')) sample(say('set.bubbleBack'));
   else if (changed.includes('bubblePace')) sample(say('set.bubblePace'));
+  else if (changed.includes('textSize') && bubbly()) sample(say('set.textSize'), { framed: true });
 });
 
 const publicSettings = () => ({ ...settings.values, target: target(), uiLanguage: uiLanguage(), taken, threadsChosen: threads(), processors: os.cpus().length });
@@ -920,7 +973,16 @@ const CALLS = {
   'open-folder': () => shell.openPath(HOME),
   retry: () => { mainEngine?.stop(); mainEngine = null; update({ error: '' }); warmUp(); },
   'picker-text': () => ({ title: say('pick.title'), note: say('pick.note') }),
-  picked: (area) => { picking?.resolve(area && [area.x, area.y, area.w, area.h].every((n) => n >= 0 && n <= 1) ? area : null); },
+  'place-bubbles': async () => { await placeBubbles(); return publicSettings(); },
+  placer: () => {
+    const d = displayById(settings.get('region')?.displayId).bounds;
+    return {
+      title: say('place.title'), note: say('place.note'), done: say('place.done'), older: say('place.older'), newest: say('place.newest'), lang: uiLanguage(),
+      frame: settings.get('region'), place: placeNow(d), size: berth?.size ?? 0.027 * d.height * settings.get('textSize'), background: settings.get('bubbleBackground'),
+    };
+  },
+  placed: (place, finished) => { if (!picking?.moving) return; picking.place = place ?? picking.place; if (finished) picking.resolve?.(picking.place); },
+  picked: (area) => { if (picking?.moving) return; picking?.resolve(area && [area.x, area.y, area.w, area.h].every((n) => n >= 0 && n <= 1) ? area : null); },
   text: (event) => onText(event),
   ground: (event) => onGround(event),
   'overlay-empty'(count) { for (const o of [dialogueOverlay, voiceOverlay, screenOverlay]) o.emptied(this.sender, count); },

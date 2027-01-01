@@ -60,14 +60,14 @@ function plan(e, empty) {
 }
 
 /**
- * @param {{ id, name, text, done, standing, again, keeps, size, limit, background, pace, below, centred, lang }|null} d  null: all of them go at once. Without a text this
+ * @param {{ id, name, text, done, standing, again, keeps, size, limit, background, pace, below, centred, right, lang }|null} d  null: all of them go at once. Without a text this
  *   one goes. again: the player comes back to this line after a while, so it is shown once more
  * @param {(e: HTMLElement, lang: string) => void} inLanguage
  * @param {() => void} empty  the last one has gone
  */
 export function bubble(d, inLanguage, empty) {
   if (!d) { for (const e of stack.children) clearTimeout(e.timer); stack.replaceChildren(); past.clear(); read = 0; return; }
-  stack.className = `${d.below ? 'below' : ''} ${d.centred ? 'centred' : ''}`;
+  stack.className = `${d.below ? 'below' : ''} ${d.centred ? 'centred' : ''} ${d.right ? 'right' : ''}`;
   stack.style.fontSize = `${d.size}px`;
   stack.style.setProperty('--ground', `rgba(12,14,20,${d.background})`);
   let e = staying().find((x) => x.dataset.id === String(d.id));

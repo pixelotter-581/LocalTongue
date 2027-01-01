@@ -203,13 +203,18 @@ function deleteButton(id) {
   return b;
 }
 
+/** Moving the bubbles starts here and nowhere else: during a game they must not take the mouse. */
+const placeRow = () => make('div', { className: 'row' },
+  make('button', { type: 'button', textContent: t('set.place.move'), onclick: async () => { settings = await window.lt.call('place-bubbles'); renderAll(); } }),
+  settings.bubblePlace ? make('button', { type: 'button', textContent: t('set.place.auto'), onclick: () => save({ bubblePlace: null }) }) : make('span', { className: 'small', textContent: t('set.place.auto') }));
+
 function renderSettings() {
   const auto = t('set.threads.auto', { n: settings.threadsChosen });
   $('settings-body').replaceChildren(
     make('fieldset', {}, make('legend', { textContent: t('set.looks') }),
       field('set.look', choose(settings.look, [['bubble', t('set.bubble')], ['blend', t('set.blend')], ['plate', t('set.plate')], ['below', t('set.below')]], (v) => save({ look: v }))),
       field('set.textSize', slider('textSize', 0.75, 2, 0.05, percent)),
-      ...(settings.look === 'bubble' ? [field('set.bubbleBack', slider('bubbleBackground', 0, 1, 0.05, percent)), field('set.bubblePace', slider('bubblePace', 0.5, 3, 0.1, percent))] : []),
+      ...(settings.look === 'bubble' ? [field('set.place', placeRow()), field('set.bubbleBack', slider('bubbleBackground', 0, 1, 0.05, percent)), field('set.bubblePace', slider('bubblePace', 0.5, 3, 0.1, percent))] : []),
       field('set.subSize', slider('subtitleSize', 0.75, 2, 0.05, percent)),
       ...(settings.look === 'bubble' ? [] : [field('set.subBack', slider('subtitleBackground', 0, 1, 0.05, percent))]),
       field('set.showOriginal', toggle('showOriginal'))),
