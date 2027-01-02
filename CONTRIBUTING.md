@@ -2,7 +2,7 @@
 
 **You play a game in which something goes wrong?** Open an issue with a picture of the dialogue box. That alone is a real help: every box looks different, and the program learns from cases.
 
-**You speak one of the languages well?** The texts of the window are in [`src/shared/texts`](src/shared/texts), one small file per language, about 80 short texts. Most were written by an AI, so a correction from somebody who grew up with the language is worth a lot. For a new language copy `en.js`, translate it, and add it in `src/shared/i18n.js`.
+**You speak one of the languages well?** The texts of the window are in [`src/shared/texts`](src/shared/texts), one small file per language, about 100 short texts. Most were written by an AI, so a correction from somebody who grew up with the language is worth a lot. For a new language copy `en.js`, translate it, and add it in `src/shared/i18n.js`.
 
 **You want to change the program?** [How it works](README.md#how-it-works) gives the overview.
 
