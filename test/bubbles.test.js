@@ -193,15 +193,20 @@ test('a sentence that goes on after a pause is completed in its bubble, and a ne
   assert.deepEqual(texts(), ['<I was thinking that we should go.>', '<Or not?>']);
 });
 
-test('a very long text that has gone does not hold up the others for ever', async () => {
-  const words = []; let time;
-  const { bubbles, shown, later, asked } = stage({ translate: ({ text, signal, onText }) => new Promise((resolve) => {
+/** An engine that goes on only when it is told to: words.at(-2)(done) brings the first letters, words.at(-1)() the whole translation. */
+function byHand() {
+  const words = [], asked = [], set = stage({ translate: ({ text, signal, onText }) => new Promise((resolve) => {
     asked.push(text);
     signal.addEventListener('abort', () => resolve(null));
-    words.push(() => onText(`<${text.slice(0, 9)}`, ''), () => resolve({ text: `<${text}>`, name: '' }));
+    words.push((done = 9) => onText(`<${text.slice(0, done)}`, ''), () => resolve({ text: `<${text}>`, name: '' }));
   }) });
-  bubbles.line({ text: 'A letter that nobody wants to read, page after page after page.' });
-  time = 1000; later(time); bubbles.gone();
+  return { ...set, words, asked };
+}
+
+test('a very long text that has gone does not hold up the others for ever', async () => {
+  const { bubbles, shown, later, asked, words } = byHand(), pages = ['A letter', 'The chronicle', 'His last will', 'Her diary'].map((what) => `${what}, ${`${what.split(' ').at(-1)} after page that nobody wants to read, `.repeat(7)}and so on.`);
+  bubbles.line({ text: pages[0] });
+  later(1000); bubbles.gone();
   words[0]();
   bubbles.line({ text: 'Come on!' });
   later(4800); words[0](); await wait(5);
@@ -212,21 +217,38 @@ test('a very long text that has gone does not hold up the others for ever', asyn
   // But as long as it stands there, or nothing else waits, it is translated to the end.
   for (const gone of [false, true]) {
     await bubbles.rest();
-    bubbles.line({ text: `Another letter that nobody wants to read, number ${gone}.` });
+    bubbles.line({ text: pages[1 + gone] });
     if (gone) bubbles.gone();
     later(60_000); words.at(-2)(); await wait(5);
     words.at(-1)(); await wait(5);
-    assert.equal([...shown.values()].at(-1).text, `<Another letter that nobody wants to read, number ${gone}.>`);
+    assert.equal([...shown.values()].at(-1).text, `<${pages[1 + gone]}>`);
   }
+  // Nor is it given up shortly before the end.
+  await bubbles.rest();
+  bubbles.line({ text: pages[3] }); bubbles.gone();
+  bubbles.line({ text: 'What now?' });
+  later(60_000); words.at(-2)(pages[3].length - 100); await wait(5);
+  assert.equal(asked.at(-1), pages[3]);
+  words.at(-1)(); await wait(5);
+  assert.equal(asked.at(-1), 'What now?');
+  words.at(-1)();
+  await bubbles.rest();
+});
+
+test('an ordinary line that has been begun is finished, however slow the computer is', async () => {
+  const { bubbles, shown, later, asked, words } = byHand(), lines = ['We must put aside our differences and ally against the orcs.', 'Do as you like.', 'I will not.'];
+  for (const text of lines) { bubbles.line({ text }); later(1000); bubbles.gone(); }
+  words.at(-2)(); later(20_000); words.at(-2)(); await wait(5);
+  assert.deepEqual(asked, [lines[0]], 'or it would begin every line and finish none');
+  words.at(-1)(); await wait(5);
+  assert.deepEqual(asked, [lines[0], lines[2]], 'what has not been begun is left out instead');
+  words.at(-1)();
+  await bubbles.rest();
+  assert.deepEqual([...shown.values()].map((b) => b.text), [`<${lines[0]}>`, `<${lines[2]}>`]);
 });
 
 test('a menu does not wait for what has long gone', async () => {
-  const words = [], asked = [];
-  const { bubbles, shown, later } = stage({ translate: ({ text, signal, onText }) => new Promise((resolve) => {
-    asked.push(text);
-    signal.addEventListener('abort', () => resolve(null));
-    words.push(() => onText(`<${text.slice(0, 9)}`, ''), () => resolve({ text: `<${text}>`, name: '' }));
-  }) });
+  const { bubbles, shown, later, asked, words } = byHand();
   let free = false;
   const menu = () => { free = false; bubbles.rest({ hurry: true }).then(() => { free = true; }); };
   bubbles.line({ text: 'A letter that nobody wants to read, page after page after page.' });

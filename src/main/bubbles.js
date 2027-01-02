@@ -9,8 +9,11 @@ const SLIP = 1500; // ms: the same if the letters seemed to be gone in between
 const BACK = 1000; // ms: a text that was gone for longer than this is shown again. Sentences that only move up in the box are back sooner
 // Whoever leafs through the text is not reading it. So what has gone and still waits for its translation is left out if newer lines wait as well:
 const WAITING = 3; // if there are more than so many of them,
-const STALE = 5000; // or if it has been gone for so many ms, because a bubble that comes much later only confuses. A very long text is given up then as
-// well if so much time has gone into its translation already: the others would wait for it
+const STALE = 5000; // or if it has been gone for so many ms, because a bubble that comes much later only confuses
+// But what has been begun is finished. Otherwise a slow computer would begin every line and finish hardly any. Only a very long text is given up after that
+// time as well, because the others would wait for it: as long as this many letters are missing, where a Chinese, Japanese or Korean one counts as two and a half
+const LONG = 120;
+const size = (text) => text.length + 1.5 * (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu)?.length ?? 0);
 
 export class Bubbles {
   /**
@@ -145,7 +148,8 @@ export class Bubbles {
           if (signal.aborted) return;
           Object.assign(part, { now });
           bubble.name = name;
-          if (this.#waiting && !bubble.standing && this.now() - Math.max(began, bubble.left) > STALE) { this.#drop(part); this.#show(bubble); } else if (!part.before) this.#show(bubble);
+          const late = this.#waiting && !bubble.standing && this.now() - Math.max(began, bubble.left) > STALE;
+          if (late && (this.hurry || size(text) - size(now) > LONG)) { this.#drop(part); this.#show(bubble); } else if (!part.before) this.#show(bubble);
         };
         const got = await this.translate({ text, speaker: bubble.speaker, corrects, signal, onText });
         if (!got || signal.aborted) continue;
