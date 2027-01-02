@@ -41,12 +41,14 @@ export function mapToBoxes(prob, w, h, { thresh = 0.2, boxThresh = 0.45, unclip 
   return boxes;
 }
 
-// A real accent is read with certainty, and then the letter without it has no chance at all: "Zoë", "café". A speck of light above a letter leaves both possible.
+// A speck of light above a letter is easily taken for an accent, but it leaves the plain letter possible as well. A real accent is nearly always read with certainty.
 const CERTAIN = 0.98;
+// Only nearly: on a restless background one in fourteen is not. In an English text almost all of them are in names ("Zoë", "Škoda"), so a word with a capital letter is left as it was read.
+const NAME = /\p{Lu}\p{L}*$/u;
 
 /**
  * Greedy CTC decoding: best class per step, repeats and blanks dropped, blank = 0.
- * @param {Int32Array} [plain]  for texts without accents, from withoutAccents(): where the reader is not certain of one, take the plain letter
+ * @param {Int32Array} [plain]  for texts without accents, from withoutAccents(): where the reader is not certain of one, take the plain letter, except in names
  */
 export function ctcDecode(logits, steps, classes, chars, plain) {
   let text = '', conf = 0, n = 0, last = 0;
@@ -54,7 +56,11 @@ export function ctcDecode(logits, steps, classes, chars, plain) {
   for (let t = 0; t < steps; t++) {
     let best = 0, p = -Infinity;
     for (let c = 0, o = t * classes; c < classes; c++) if (logits[o + c] > p) { p = logits[o + c]; best = c; }
-    if (best !== 0 && best !== last) { const e = plain?.[best]; text += chars[(e && (p < CERTAIN || near(t, e) > 1 - CERTAIN) ? e : best) - 1] ?? ' '; conf += p; n++; }
+    if (best !== 0 && best !== last) {
+      const e = plain?.[best], letter = chars[best - 1] ?? ' ';
+      text += e && (p < CERTAIN || near(t, e) > 1 - CERTAIN) && !NAME.test(text + letter) ? chars[e - 1] : letter;
+      conf += p; n++;
+    }
     last = best;
   }
   return { text, conf: n ? conf / n : 0 };
@@ -132,7 +138,7 @@ export class Ocr {
       extra: { session: { intra_op: { allow_spinning: '0' } } } }; // no busy waiting: the game needs the processor
     this.rec = new Map();
     this.wide = false; // the text read last was in narrow letters
-    this.english = false; // what is read is most likely English, which has no accents
+    this.english = false; // the text in the frame is most likely English, which has no accents. Elsewhere on the screen there may be anything
   }
 
   async #session(name, options = {}) {
@@ -189,7 +195,7 @@ export class Ocr {
     const input = cropToTensor(img, box.x, box.y, box.w, box.h, w, REC_HEIGHT, REC_MEAN, REC_STD);
     const out = await session.run({ [session.inputNames[0]]: new this.ort.Tensor('float32', input, [1, 3, REC_HEIGHT, w]) });
     const t = out[session.outputNames[0]];
-    return ctcDecode(t.data, t.dims[1], t.dims[2], chars, this.english ? plain : undefined);
+    return ctcDecode(t.data, t.dims[1], t.dims[2], chars, this.english && !isScreen(img) ? plain : undefined);
   }
 
   /** The same row once more, but beginning further to the right. */

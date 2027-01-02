@@ -41,13 +41,24 @@ test('drops repeats and blanks when decoding', () => {
   assert.equal(ctcDecode(Float32Array.from(steps), 5, 3, ['a', 'b']).text, 'aab');
 });
 
-test('in an English text a speck of light above a letter does not count as an accent, a real one does', () => {
-  const chars = ['m', 'e', 'è', 'Z', 'o', 'ë', 'が', 'か', 'ł', 'l'], plain = withoutAccents(chars), at = (row) => Float32Array.from([0, ...chars].map((c) => row[c] ?? 0));
-  assert.deepEqual([...plain], [0, 0, 0, 2, 0, 0, 2, 0, 0, 10, 0]);
+test('in an English text a speck of light above a letter does not count as an accent, but a name keeps its own', () => {
+  const chars = ['m', 'e', 'è', 'Z', 'o', 'ë', 'が', 'か', 'ł', 'l', 'É', 'E', ' '], plain = withoutAccents(chars), at = (row) => Float32Array.from([0, ...chars].map((c) => row[c] ?? 0));
+  assert.deepEqual([...plain], [0, 0, 0, 2, 0, 0, 2, 0, 0, 10, 0, 12, 0, 0]);
   const read = (rows, english) => ctcDecode(Float32Array.from(rows.flatMap((r) => [...at(r)])), rows.length, chars.length + 1, chars, english && plain).text;
-  const speck = [{ m: 1 }, { è: 0.56, e: 0.41 }], beside = [{ m: 1 }, { è: 0.99 }, { è: 0.6, e: 0.3 }], sure = [{ Z: 1 }, { o: 1 }, { ë: 0.997, e: 0.002 }];
-  assert.deepEqual([speck, beside, sure].map((r) => read(r, true)), ['me', 'me', 'Zoë']);
-  assert.deepEqual([speck, beside, sure].map((r) => read(r, false)), ['mè', 'mè', 'Zoë'], 'in other languages the letter may be right all the same');
+  const speck = [{ m: 1 }, { è: 0.56, e: 0.41 }], beside = [{ m: 1 }, { è: 0.99 }, { è: 0.6, e: 0.3 }], sure = [{ m: 1 }, { ë: 0.997, e: 0.002 }];
+  const name = [{ Z: 1 }, { o: 1 }, { ë: 0.7, e: 0.25 }], first = [{ É: 0.6, E: 0.3 }, { l: 1 }];
+  assert.deepEqual([speck, beside, sure].map((r) => read(r, true)), ['me', 'me', 'më']);
+  assert.deepEqual([name, first, [...name, { ' ': 1 }, ...speck]].map((r) => read(r, true)), ['Zoë', 'Él', 'Zoë me'], 'an accent in a name can be just as uncertain');
+  assert.deepEqual([speck, beside, sure, name].map((r) => read(r, false)), ['mè', 'mè', 'më', 'Zoë'], 'in other languages the letter may be right all the same');
+});
+
+test('that the game is in English says nothing about what else is on the screen', async () => {
+  const chars = ['m', 'e', 'è'], ocr = new Ocr({ Tensor: class { constructor(type, data, dims) { Object.assign(this, { data, dims }); } } }, '');
+  const session = { inputNames: ['in'], outputNames: ['out'], run: async () => ({ out: { dims: [1, 2, 4], data: Float32Array.of(0, 1, 0, 0, 0, 0, 0.4, 0.6) } }) };
+  ocr.recogniser = async () => ({ session, chars, plain: withoutAccents(chars) });
+  ocr.english = true;
+  const read = async (width, height) => (await ocr.recognise({ width, height, data: new Uint8ClampedArray(width * height * 4) }, { x: 0, y: 0, w: 96, h: 48 })).text;
+  assert.deepEqual([await read(1076, 178), await read(1920, 1080)], ['me', 'mè']);
 });
 
 test('the script is chosen by the text, not by a name in Latin letters or an arrow beside it', async () => {
