@@ -306,8 +306,8 @@ test('translates the names of people who are only talked about', async () => {
   assert.equal(t.names.has('Captain'), false, 'has been translated');
   await t.line({ text: 'Where is Wren?', speaker: 'Ash' });
   const asked = engine.asked.at(-1).map((m) => m.content);
-  assert.match(asked.join('\n'), /把它交给雷恩的船长/, 'earlier lines, too');
-  assert.equal(asked[0], engine.asked[0][0].content, 'the beginning stays as the engine has read it, or the next line would have to wait');
+  assert.match(asked.at(-2), /^参考下面的翻译：\nWren 翻译成 雷恩\n\nAsh: Where is Wren\?$/, 'the next line that mentions the name brings it along');
+  assert.deepEqual(asked.slice(0, -2), [engine.asked[0][0].content, '阿什：把它交给Wren的船长。'], 'everything before stays as the engine has read it, or the next line would have to wait');
   await t.line({ text: 'On Steam.', speaker: 'Ash' });
   await t.learnMentioned();
   assert.equal(t.names.has('Steam'), false, 'written like that in Chinese as well');

@@ -173,7 +173,7 @@ export class Translator extends EventEmitter {
     for (const [word] of text.matchAll(/(?<!\p{L})\p{Lu}(?=\p{L}*\p{Ll})\p{L}{2,}/gu)) if (mentions(out, word) && !this.names.get(word)?.to && !this.#nameless(word)) this.untranslated.add(word);
   }
 
-  /** So such a name is translated once on its own, while nobody is waiting, and the conversation goes on with it. */
+  /** So such a name is translated once on its own, while nobody is waiting. */
   async learnMentioned() {
     const [word] = this.untranslated;
     if (!word || this.study) return;
@@ -186,12 +186,8 @@ export class Translator extends EventEmitter {
       this.untranslated.delete(word);
       if (!name || script(name) === 'latin') return;
       this.#learnName(word, name);
-      const to = this.names.get(word).to;
-      if (!this.history.some((h) => mentions(h.text, word))) return;
-      // Only this word changes, so the engine has little to read again.
-      this.history = this.history.map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
-      for (const p of this.standing.list) p.out = p.out?.replaceAll(word, to);
-      await this.prepare();
+      // What the model has said stays as it is, or the engine would have to read everything from there on again. The next line that mentions the name brings it along, see #given().
+      for (const p of this.standing.list) p.out = p.out?.replaceAll(word, this.names.get(word).to);
     } catch { /* another time */ } finally { if (this.study === stop) this.study = null; }
   }
 
