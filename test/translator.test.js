@@ -159,6 +159,20 @@ test('the glossary of the player comes before a name that was learned, and a sin
   assert.equal(said(), '参考下面的翻译：\nミラ 翻译成 米拉\n\n母国へ帰ろう、ミラ。');
 });
 
+test('a new conversation uses nothing that is still in the memory of the engine from the last one', async () => {
+  const anew = [], engine = { async *stream(messages, { cache_prompt, signal }) { anew.push(cache_prompt === false); if (!signal?.aborted) yield '好。'; } };
+  const t = new Translator(engine, { target: 'zh' }), line = (text, signal) => t.line({ text, signal });
+  await t.prepare();
+  await line('First line.');
+  await line('Second line.');
+  assert.deepEqual(anew.splice(0), [true, false, false]);
+  t.corrected();
+  await line('Gone before the engine had begun.', AbortSignal.abort());
+  await line('Third line.');
+  await line('Fourth line.');
+  assert.deepEqual(anew, [true, true, false], 'a request that was cancelled at once has changed nothing');
+});
+
 test('the engine need not read the list of people again when the conversation is shortened', async () => {
   const ready = [], asked = [];
   const engine = { async *stream(messages, options) { (options.max_tokens === 1 ? ready : asked).push({ top: messages[0].content.split('\n\n下面是')[0], reuse: options.n_cache_reuse }); const [, who] = messages.findLast((m) => m.role === 'user').content.split('\n').at(-1).match(/^(\w+):/) ?? []; yield who ? `${{ Wren: '雷恩', Mira: '米拉', Tom: '汤姆' }[who]}：好。` : '好。'; } };
@@ -168,7 +182,7 @@ test('the engine need not read the list of people again when the conversation is
   await talk(0, 40, ['Wren', 'Mira', 'Mira']);
   assert.ok(ready.length >= 2, 'it was shortened');
   assert.equal(new Set([...ready, ...asked].map((x) => x.top)).size, 1, 'whoever spoke last does not change the order');
-  assert.ok([...ready, ...asked].every((x) => x.reuse > 0), 'a line that comes at once and breaks off the getting ready moves what is kept itself');
+  assert.ok([...ready, ...asked.slice(1)].every((x) => x.reuse > 0), 'a line that comes at once and breaks off the getting ready moves what is kept itself');
   await talk(40, 80, ['Tom', 'Mira']);
   assert.equal(new Set([...ready, ...asked].map((x) => x.top)).size, 1, 'somebody new need not be listed either');
   t.names.set('Ann', { to: '安', gender: 'f' });

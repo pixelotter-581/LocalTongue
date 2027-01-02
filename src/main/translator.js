@@ -13,6 +13,9 @@ const SAMPLING = { temperature: 0, repeat_penalty: 1.05 };
 // After the conversation has been shortened, what is kept stands further down in the engine's memory than it should. With this it is moved up there, not read again.
 // That needs the engine's option -ctk f16: with q8_0 llama.cpp b13368 writes nothing but "3333" afterwards.
 const MOVE = { n_cache_reuse: 16 };
+// What has been moved still means what it meant in its old surroundings. Within one conversation that does no harm. But when a new one began with the same name as the last one
+// was left with, the model once repeated its instructions instead of translating. So the first request of a new conversation uses nothing that is still in the engine's memory.
+const ANEW = { cache_prompt: false };
 const OMIT_I = ['ja', 'ko', 'zh'];
 const MAX_HISTORY = 14; // lines kept in the running conversation before it starts over...
 const MAX_TOKENS = 1000; // ...or roughly this much text...
@@ -64,7 +67,7 @@ export class Translator extends EventEmitter {
   }
 
   /** Start over at the next line. */
-  forget() { this.history = []; this.cast = null; }
+  forget() { this.history = []; this.cast = null; this.anew = true; }
 
   /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
   corrected() { this.forget(); this.cache.clear(); this.#clearBox(); }
@@ -193,7 +196,7 @@ export class Translator extends EventEmitter {
     this.preparing?.abort();
     const stop = this.preparing = new AbortController();
     const { messages } = this.#script({ text: '' });
-    try { for await (const _ of this.engine.stream(messages, { ...MOVE, max_tokens: 1, temperature: 0, signal: stop.signal })) break; } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
+    try { for await (const _ of this.engine.stream(messages, { ...(this.anew ? ANEW : MOVE), max_tokens: 1, temperature: 0, signal: stop.signal })) { this.anew = false; break; } } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
   }
 
   setTarget(target) {
@@ -304,7 +307,8 @@ export class Translator extends EventEmitter {
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
     try {
-      for await (const piece of this.engine.stream(messages, { ...SAMPLING, ...MOVE, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
+      for await (const piece of this.engine.stream(messages, { ...SAMPLING, ...(this.anew ? ANEW : MOVE), max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
+        this.anew = false; // only now: a request that was cancelled before it began has changed nothing in the engine
         answer += piece;
         const now = shown();
         if (now.text) onText?.(left + tidy(now.text, this.target, rows), this.names.get(speaker)?.to || now.name || speaker);
