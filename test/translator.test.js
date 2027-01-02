@@ -159,8 +159,14 @@ test('the glossary of the player comes before a name that was learned, and a sin
   assert.equal(said(), '参考下面的翻译：\nミラ 翻译成 米拉\n\n母国へ帰ろう、ミラ。');
 });
 
+/** Stands in for the engine and keeps what it was allowed to use of its memory. */
+function memory() {
+  const sent = [];
+  return { sent, engine: { async *stream(messages, { cache_prompt = true, n_cache_reuse = 0, signal }) { sent.push(!cache_prompt ? 'anew' : n_cache_reuse ? 'move' : 'go on'); if (!signal?.aborted) yield '好。'; } } };
+}
+
 test('once something has been moved in the memory of the engine, a new conversation uses nothing of what is there', async () => {
-  const sent = [], engine = { async *stream(messages, { cache_prompt = true, n_cache_reuse = 0, signal }) { sent.push(!cache_prompt ? 'anew' : n_cache_reuse ? 'move' : 'go on'); if (!signal?.aborted) yield '好。'; } };
+  const { sent, engine } = memory();
   const t = new Translator(engine, { target: 'zh' }), line = async (text, signal) => { await t.line({ text, signal }); while (t.preparing) await new Promise((r) => setTimeout(r, 1)); };
   await t.prepare();
   t.reset(); // the game has been recognised
@@ -179,6 +185,19 @@ test('once something has been moved in the memory of the engine, a new conversat
   t.corrected();
   await line('Sixth line.');
   assert.deepEqual(sent, ['anew', 'anew', 'move', 'go on'], 'and only until the engine has read it');
+});
+
+test('a text that has gone from its place is not mistaken for something moved in that memory, nor the other way round', async () => {
+  const { sent, engine } = memory(), t = new Translator(engine, { target: 'zh' }), box = async (text) => { await t.box({ text }); while (t.preparing) await new Promise((r) => setTimeout(r, 1)); };
+  await box('First line.');
+  t.away();
+  t.corrected();
+  await box('Second line.');
+  assert.deepEqual(sent.splice(0), ['go on', 'go on'], 'only the text has gone');
+  for (let i = 0; i < 20; i++) await box(`Line number ${i}.`);
+  t.corrected();
+  await box('Third line.');
+  assert.equal(sent.at(-1), 'anew', 'the next text in the box does not undo what has been moved');
 });
 
 test('the engine need not read the list of people again when the conversation is shortened', async () => {

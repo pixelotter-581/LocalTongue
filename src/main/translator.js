@@ -49,7 +49,7 @@ export class Translator extends EventEmitter {
     this.cacheSize = cacheSize;
     this.cache = new Map();
     this.turn = 0; // number of the newest text in the dialogue box
-    this.moved = false; // has anything been moved in the engine's memory since it last read a whole conversation?
+    this.shifted = false; // has anything been moved in the engine's memory since it last read a whole conversation?
     this.reset();
     this.#clearBox();
   }
@@ -68,13 +68,13 @@ export class Translator extends EventEmitter {
   }
 
   /** Start over at the next line. */
-  forget() { this.history = []; this.cast = null; this.anew = this.moved; }
+  forget() { this.history = []; this.cast = null; this.anew = this.shifted; }
 
   /** What may the engine use of what it has read before? */
   #memory() { return this.anew ? ANEW : this.history.length ? MOVE : {}; }
 
   /** The engine has begun to answer. A request that was cancelled before that may have changed nothing in its memory. */
-  #answers() { if (this.anew) this.anew = this.moved = false; }
+  #answers() { if (this.anew) this.anew = this.shifted = false; }
 
   /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
   corrected() { this.forget(); this.cache.clear(); this.#clearBox(); }
@@ -91,10 +91,10 @@ export class Translator extends EventEmitter {
   }
 
   /** The text has gone from its place. Where a game only moves sentences up, most of them are back a moment later, so there the translation goes on. */
-  away() { this.moved = true; if (!this.stacks) this.leave(); }
+  away() { this.gone = true; if (!this.stacks) this.leave(); }
 
   /** These sentences stand in the box and have been translated already: { text, row, n, of, out }, see box(). */
-  stands(speaker, list) { this.standing = { speaker: this.#spelled(speaker), list }; this.moved = false; }
+  stands(speaker, list) { this.standing = { speaker: this.#spelled(speaker), list }; this.gone = false; }
 
   /** A small label is misread more easily than a whole line. If the same name has been seen in a likely spelling, use that. */
   #spelled(name) {
@@ -234,7 +234,7 @@ export class Translator extends EventEmitter {
     speaker = this.#spelled(speaker);
     const now = units(text, rows);
     let list = carryOver(before.speaker === speaker ? before.list : [], now, corrects), stayed = list.filter((p) => before.list.includes(p));
-    if (this.moved && stayed.length < list.length && !telling(stayed.map((p) => p.text).join(' '))) { list = carryOver([], now); stayed = []; }
+    if (this.gone && stayed.length < list.length && !telling(stayed.map((p) => p.text).join(' '))) { list = carryOver([], now); stayed = []; }
     if (corrects) {
       // What was translated in one piece is translated in one piece again if a letter in it was wrong.
       const wrong = new Set(before.list.filter((p) => !list.includes(p)).map((p) => p.of));
@@ -242,8 +242,8 @@ export class Translator extends EventEmitter {
     }
     this.standing = { speaker, list };
     // The same text once more, after a look at a menu for example, says nothing about how the game does it.
-    if (this.moved && stayed.length && (stayed.length < list.length || list.length < before.list.length)) this.stacks = true;
-    this.moved = false;
+    if (this.gone && stayed.length && (stayed.length < list.length || list.length < before.list.length)) this.stacks = true;
+    this.gone = false;
     if (this.piece && !list.some((p) => p.of === this.piece)) this.leave();
     const everything = () => {
       let all = '', running = null;
@@ -385,7 +385,7 @@ export class Translator extends EventEmitter {
       this.cast = null;
       if (this.#people().every(listed)) this.cast = cast;
       this.history = this.history.slice(-KEEP_HISTORY);
-      this.moved = true;
+      this.shifted = true;
       this.prepare();
     }
   }

@@ -173,6 +173,15 @@ test('the same line once more does not make it a game that moves its sentences u
   assert.equal(t.stacks, true);
 });
 
+test('a conversation that has been shortened does not make it one either', async () => {
+  const { t, asked } = setup(WORDS);
+  let text, before;
+  do { before = t.history.length; text = `This is line number ${asked.length}.`; await t.box({ text }); } while (t.history.length > before);
+  await t.box({ text: `${text} Here we are.` }); // joins it while it stands there, as when somebody goes on speaking
+  assert.equal(asked.at(-1), 'Here we are.');
+  assert.equal(t.stacks, false);
+});
+
 /** Three messages of a battle, each in a row of its own. */
 const ROWS = ['The slime attacks', 'Ash takes 5 damage', 'Ash defends'], rows = (list) => list.map((text, i) => ({ letters: text.match(/[\p{L}\p{N}]/gu).length, begins: i > 0 }));
 
