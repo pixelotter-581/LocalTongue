@@ -127,19 +127,39 @@ test('starts over with a few lines when the conversation gets long', async () =>
   assert.ok(t.history.length >= 4);
 });
 
-test('lists the people at the top when the script starts over, and leaves the list alone in between', async () => {
-  const engine = fakeEngine({ 'Wren: Hello.': '雷恩：你好。', ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Mira: Line number ${i}.`, `米拉：第${i}句。`])) });
-  const t = new Translator(engine, { target: 'zh' });
+test('who is known when a conversation begins is listed at the top; a name that the model can no longer see comes with the line that mentions it', async () => {
+  const answers = { 'Wren: Hello.': '雷恩：你好。', 'Mira: Give it to Wren.': '把它交给雷恩。', 'Mira: Where is Wren?': '雷恩在哪里？', ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Mira: Line number ${i}.`, `米拉：第${i}句。`])) };
+  const engine = fakeEngine(answers), t = new Translator(engine, { target: 'zh' }), said = () => engine.asked.at(-1).findLast((m) => m.role === 'user').content;
   await t.line({ text: 'Hello.', speaker: 'Wren' });
   for (let i = 0; i < 30; i++) await t.line({ text: `Line number ${i}.`, speaker: 'Mira' });
-  const tops = engine.asked.map((m) => m[0].content.split('\n\n下面是')[0]);
-  assert.ok(!tops[5].includes('米拉'), 'nothing is added in the middle of a conversation');
-  assert.match(tops.at(-1), /Mira（米拉）/);
-  assert.match(tops.at(-1), /Wren（雷恩）/);
-  assert.ok(new Set(tops).size <= 4, 'the top changes only when the script starts over');
+  assert.equal(new Set(engine.asked.map((m) => m[0].content.split('下面是')[0])).size, 1, 'the top never changes');
+  assert.equal(said(), 'Mira: Line number 29.', 'nobody who is unknown is mentioned');
+
+  await t.line({ text: 'Give it to Wren.', speaker: 'Mira' });
+  assert.equal(said(), '参考下面的翻译：\nWren 翻译成 雷恩\n\nMira: Give it to Wren.');
+  await t.line({ text: 'Where is Wren?', speaker: 'Mira' });
+  assert.equal(said(), 'Mira: Where is Wren?', 'once is enough');
+  assert.ok(engine.asked.at(-1).some((m) => m.content.startsWith('参考下面的翻译')), 'what has been told stays in the conversation, or the engine would have to read it again');
+
+  t.forget();
+  await t.line({ text: 'Line number 1, once more.', speaker: 'Mira' });
+  assert.match(engine.asked.at(-1)[0].content, /^【背景信息】\n人物：[^]*Wren（雷恩）/);
+  await t.line({ text: 'Is Wren here?', speaker: 'Mira' });
+  assert.equal(said(), 'Mira: Is Wren here?', 'whoever is listed need not be told');
 });
 
-test('the engine need not read the list of people again when the conversation is shortened and nobody new has come', async () => {
+test('the glossary of the player comes before a name that was learned, and a single letter is no name in the middle of a word', async () => {
+  const engine = fakeEngine({}), t = new Translator(engine, { target: 'zh' }), said = () => engine.asked.at(-1).findLast((m) => m.role === 'user').content;
+  t.reset({ names: new Map(), terms: [['Wren', '鹪鹩']] });
+  await t.line({ text: 'Hello.' });
+  t.names.set('Wren', { to: '雷恩' }).set('母', { to: '母亲' }).set('ミラ', { to: '米拉' });
+  await t.line({ text: 'Wren is here.' });
+  assert.equal(said(), 'Wren is here.');
+  await t.line({ text: '母国へ帰ろう、ミラ。' });
+  assert.equal(said(), '参考下面的翻译：\nミラ 翻译成 米拉\n\n母国へ帰ろう、ミラ。');
+});
+
+test('the engine need not read the list of people again when the conversation is shortened', async () => {
   const ready = [], asked = [];
   const engine = { async *stream(messages, options) { (options.max_tokens === 1 ? ready : asked).push({ top: messages[0].content.split('\n\n下面是')[0], reuse: options.n_cache_reuse }); const [, who] = messages.findLast((m) => m.role === 'user').content.split('\n').at(-1).match(/^(\w+):/) ?? []; yield who ? `${{ Wren: '雷恩', Mira: '米拉', Tom: '汤姆' }[who]}：好。` : '好。'; } };
   const t = new Translator(engine, { target: 'zh' });
@@ -150,7 +170,10 @@ test('the engine need not read the list of people again when the conversation is
   assert.equal(new Set([...ready, ...asked].map((x) => x.top)).size, 1, 'whoever spoke last does not change the order');
   assert.ok([...ready, ...asked].every((x) => x.reuse > 0), 'a line that comes at once and breaks off the getting ready moves what is kept itself');
   await talk(40, 80, ['Tom', 'Mira']);
-  assert.match(ready.at(-1).top, /Tom（汤姆）/, 'somebody new is added');
+  assert.equal(new Set([...ready, ...asked].map((x) => x.top)).size, 1, 'somebody new need not be listed either');
+  t.names.set('Ann', { to: '安', gender: 'f' });
+  await talk(80, 120, ['Ann', 'Mira']);
+  assert.match(ready.at(-1).top, /Ann（安）：女/, 'only the list can say that she is a woman');
 });
 
 test('another language brings its own names', async () => {

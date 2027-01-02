@@ -146,6 +146,17 @@ export class Translator extends EventEmitter {
     return dialogueMessages({ target: this.target, history: this.history.map(label), names, people, terms: this.terms, game: this.game, ...label(line) });
   }
 
+  /**
+   * Who is mentioned in this line and has a translated name that the model cannot see, neither in the list at the top nor in the lines before? That is told along with the line.
+   * So the list at the top need not change only because somebody new has come, and the engine need not read everything again.
+   */
+  #given(text) {
+    const people = this.#people(), before = (h, n, to) => h.speaker === n || h.given?.some(([g]) => g === n) || (mentions(h.text, n) && h.translation.includes(to));
+    const seen = (n, to) => people.some((p) => p.name === n && p.to === to) || this.terms.some(([a]) => a === n) || this.history.some((h) => before(h, n, to));
+    // A name of one letter, such as 母, is found in many words that have nothing to do with it.
+    return [...this.names].filter(([n, { to }]) => n.length > 1 && to && to !== n && !this.#nameless(n) && mentions(text, n) && !seen(n, to)).map(([n, { to }]) => [n, to]);
+  }
+
   /** "Give it to Wren." - "把它交给Wren。" Somebody who is only talked about keeps the Latin letters in the middle of a Chinese sentence. */
   #noteUntranslated(text, out) {
     if (!OTHER_LETTERS.has(this.target)) return;
@@ -167,7 +178,7 @@ export class Translator extends EventEmitter {
       this.#learnName(word, name);
       const to = this.names.get(word).to;
       if (!this.history.some((h) => mentions(h.text, word))) return;
-      // Only this word changes, so the engine has little to read again. The list at the top follows when the conversation starts over anyway: that takes two seconds, and a quick player's next line would have to wait.
+      // Only this word changes, so the engine has little to read again.
       this.history = this.history.map((h) => ({ ...h, translation: h.translation.replaceAll(word, to) }));
       for (const p of this.standing.list) p.out = p.out?.replaceAll(word, to);
       await this.prepare();
@@ -288,7 +299,7 @@ export class Translator extends EventEmitter {
       if (said) this.#addHistory({ speaker, to, text, translation: hit, heard });
       return { text: left + hit + right, speaker, name: this.names.get(speaker)?.to ?? speaker, cached: true, ms: performance.now() - started };
     }
-    const { messages, prefix } = this.#script({ text, speaker, to, heard });
+    const given = this.#given(text), { messages, prefix } = this.#script({ text, speaker, to, given, heard });
     const firstName = speaker && !prefix, rows = text.includes('\n');
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
@@ -315,7 +326,7 @@ export class Translator extends EventEmitter {
     } else if (firstName) this.#learnName(speaker, name);
     this.#remember(key, out);
     this.#noteUntranslated(text, out);
-    if (said) this.#addHistory({ speaker, to, text, translation: out, heard });
+    if (said) this.#addHistory({ speaker, to, text, given, translation: out, heard });
     return { text: left + out + right, speaker, name: this.names.get(speaker)?.to ?? speaker, ms: performance.now() - started };
   }
 
@@ -362,9 +373,8 @@ export class Translator extends EventEmitter {
     this.history.push(line);
     if (this.history.length > MAX_HISTORY || this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0) > MAX_TOKENS) {
       // The engine only forgets what is dropped if the list at the top stays as it is. Otherwise it reads the list and all that is kept once more, which takes
-      // a weak laptop several seconds. So another order alone is no reason. Letting somebody new wait as well, until nobody speaks, was tried: in a scene of
-      // 36 lines full of names the model then left 12 more of them in Latin letters.
-      const { cast } = this, listed = (p) => cast?.some((q) => ['name', 'to', 'gender'].every((key) => q[key] === p[key]));
+      // a weak laptop several seconds. So the list changes only for the sake of somebody of whom it has to say whether it is a woman or a man. A name alone comes with the line that needs it, see #given().
+      const { cast } = this, listed = (p) => !p.gender || cast?.some((q) => q.name === p.name && q.gender === p.gender);
       this.cast = null;
       if (this.#people().every(listed)) this.cast = cast;
       this.history = this.history.slice(-KEEP_HISTORY);

@@ -24,15 +24,17 @@ export function calls(text, name) {
   });
 }
 
-/** One text on its own: menus, item names, signs. The wording is the model's official one. */
+/** How certain words are to be translated, in front of the text that contains them. Here as below the wording is the model's official one. */
+function reference(target, terms) {
+  if (!terms.length) return '';
+  return zhPrompt(target) ? `参考下面的翻译：\n${terms.map(([a, b]) => `${a} 翻译成 ${b}`).join('\n')}\n\n` : `Reference the following translations:\n${terms.map(([a, b]) => `${a} translates to ${b}`).join('\n')}\n\n`;
+}
+
+/** One text on its own: menus, item names, signs. */
 export function singlePrompt(text, target, terms = []) {
   const t = LANGUAGES[target];
-  if (zhPrompt(target)) {
-    const ref = terms.length ? `参考下面的翻译：\n${terms.map(([a, b]) => `${a} 翻译成 ${b}`).join('\n')}\n\n` : '';
-    return `${ref}将以下文本翻译为${t.zh}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`;
-  }
-  const ref = terms.length ? `Reference the following translations:\n${terms.map(([a, b]) => `${a} translates to ${b}`).join('\n')}\n\n` : '';
-  return `${ref}Translate the following text into ${t.en}. Note that you should only output the translated result without any additional explanation:\n\n${text}`;
+  return reference(target, terms) + (zhPrompt(target) ? `将以下文本翻译为${t.zh}，注意只需要输出翻译后的结果，不要额外解释：\n\n${text}`
+    : `Translate the following text into ${t.en}. Note that you should only output the translated result without any additional explanation:\n\n${text}`);
 }
 
 function opening(target, { game, people, terms }) {
@@ -59,19 +61,20 @@ function opening(target, { game, people, terms }) {
  * @param {string} o.text        the line to translate
  * @param {string} [o.speaker]   name shown in the game
  * @param {string} [o.to]        who is spoken to, for languages where that makes a difference
- * @param {Array<{speaker,to?,text,translation}>} o.history  earlier lines, oldest first
+ * @param {Array} [o.given]      [name, translation] of those who are mentioned in it and whom the model cannot know from what comes before
+ * @param {Array<{speaker,to?,text,given?,translation}>} o.history  earlier lines, oldest first
  * @param {Map<string,{to?:string,gender?:'m'|'f'}>} o.names  what is known about each speaker
  * @param {Array<{name,to?,gender?}>} o.people  who is listed at the top; every change there makes the engine read everything again
  */
-export function dialogueMessages({ text, speaker = '', to = '', target, history = [], names = new Map(), people = [], terms = [], game = '' }) {
+export function dialogueMessages({ text, speaker = '', to = '', given = [], target, history = [], names = new Map(), people = [], terms = [], game = '' }) {
   const c = colon(target);
   const messages = [];
-  const say = (who, other, line) => (who ? `${who}${other ? ` (to ${other})` : ''}: ${line}` : line);
+  const say = (who, other, line, terms = []) => reference(target, terms) + (who ? `${who}${other ? ` (to ${other})` : ''}: ${line}` : line);
   for (const h of history) {
-    messages.push({ role: 'user', content: say(h.speaker, h.to, h.text) });
+    messages.push({ role: 'user', content: say(h.speaker, h.to, h.text, h.given) });
     messages.push({ role: 'assistant', content: h.speaker ? `${names.get(h.speaker)?.to ?? h.speaker}${c}${h.translation}` : h.translation });
   }
-  messages.push({ role: 'user', content: say(speaker, to, text) });
+  messages.push({ role: 'user', content: say(speaker, to, text, given) });
   messages[0].content = opening(target, { game, people, terms }) + messages[0].content;
   const known = speaker && names.get(speaker)?.to;
   // Starting the answer with the name saves time and keeps names the same throughout the game.
