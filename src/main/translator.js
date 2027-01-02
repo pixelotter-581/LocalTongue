@@ -17,6 +17,11 @@ const OMIT_I = ['ja', 'ko', 'zh'];
 const MAX_HISTORY = 14; // lines kept in the running conversation before it starts over...
 const MAX_TOKENS = 1000; // ...or roughly this much text...
 const KEEP_HISTORY = 4; // ...with this many
+const LONGER = 6; // lines more, as long as the engine is still reading the new beginning...
+const ROOM = 1500; // ...and both conversations together are no longer than this. The engine has room for 2,048 tokens, and single texts need some of it.
+const BREATH = 60; // ms without a line before it does
+/** The places in the engine's memory. Each keeps what was read there last, so nothing else may use those of the conversation, which changes between its two: see #shorten(). */
+export const PLACES = { conversation: [0, 4], texts: [1, 2, 3] };
 const CAST = 12; // people listed at the top of the conversation
 const OTHER_LETTERS = new Set(['zh', 'zh-TW', 'ja', 'ko', 'ru', 'uk', 'ar', 'th']); // languages that write foreign names in their own letters
 
@@ -46,6 +51,8 @@ export class Translator extends EventEmitter {
     this.cacheSize = cacheSize;
     this.cache = new Map();
     this.turn = 0; // number of the newest text in the dialogue box
+    [this.slot] = PLACES.conversation; // where it stands now
+    this.busy = 0; // lines being translated
     this.reset();
     this.#clearBox();
   }
@@ -64,7 +71,7 @@ export class Translator extends EventEmitter {
   }
 
   /** Start over at the next line. */
-  forget() { this.history = []; this.cast = null; }
+  forget() { Object.assign(this, { history: [], cast: null, next: null }); }
 
   /** Names or terms have been changed by hand: what was translated with the old ones does not come back from memory either. */
   corrected() { this.forget(); this.cache.clear(); this.#clearBox(); }
@@ -140,10 +147,12 @@ export class Translator extends EventEmitter {
     return other ? other.speaker || NARRATOR : '';
   }
 
-  #script(line) {
-    const people = this.#people(), { self } = this, label = (l) => (l.speaker || l.heard || !self || script(l.text) === 'latin' ? l : { ...l, speaker: self });
+  /** What the model reads for this line. next: in the conversation that is to take over, see #shorten(). */
+  #script(line, next = null) {
+    const people = next ? next.cast : this.#people(), { self } = next ?? this, history = next ? this.history.slice(next.from) : this.history;
+    const label = (l) => (l.speaker || l.heard || !self || script(l.text) === 'latin' ? l : { ...l, speaker: self });
     const names = self ? new Map([...this.names, [self, { to: GENDERED.get(this.target) }]]) : this.names;
-    return dialogueMessages({ target: this.target, history: this.history.map(label), names, people, terms: this.terms, game: this.game, ...label(line) });
+    return dialogueMessages({ target: this.target, history: history.map(label), names, people, terms: this.terms, game: this.game, ...label(line) });
   }
 
   /** "Give it to Wren." - "把它交给Wren。" Somebody who is only talked about keeps the Latin letters in the middle of a Chinese sentence. */
@@ -159,7 +168,7 @@ export class Translator extends EventEmitter {
     const stop = this.study = new AbortController();
     try {
       let answer = '';
-      for await (const piece of this.engine.stream([{ role: 'user', content: singlePrompt(`${word}: Hello.`, this.target) }], { ...SAMPLING, max_tokens: 40, signal: stop.signal, slot: 1 })) answer += piece;
+      for await (const piece of this.engine.stream([{ role: 'user', content: singlePrompt(`${word}: Hello.`, this.target) }], { ...SAMPLING, max_tokens: 40, signal: stop.signal, slot: PLACES.texts[0] })) answer += piece;
       const { name } = readAnswer(answer, { speaker: word });
       if (stop.signal.aborted) return;
       this.untranslated.delete(word);
@@ -177,12 +186,20 @@ export class Translator extends EventEmitter {
   /**
    * Let the engine read the instruction and the earlier lines while nobody is waiting, so that the next
    * line can start at once. A line that arrives meanwhile interrupts this; what has been read stays read.
+   * If another conversation is to take over, it is that one's turn, and once it has been read it does.
    */
   async prepare() {
     this.preparing?.abort();
-    const stop = this.preparing = new AbortController();
-    const { messages } = this.#script({ text: '' });
-    try { for await (const _ of this.engine.stream(messages, { ...MOVE, max_tokens: 1, temperature: 0, signal: stop.signal })) break; } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
+    const stop = this.preparing = new AbortController(), { next } = this;
+    let read = false;
+    try {
+      if (next) await new Promise((r) => setTimeout(r, BREATH)); // if the next line is waiting already, the engine is not to begin with this
+      if (stop.signal.aborted) return;
+      const { messages } = this.#script({ text: '' }, next);
+      for await (const _ of this.engine.stream(messages, { ...MOVE, max_tokens: 1, temperature: 0, signal: stop.signal, slot: (next ?? this).slot })) break;
+      read = !stop.signal.aborted;
+    } catch { /* the real request will report it */ } finally { if (this.preparing === stop) this.preparing = null; }
+    if (read && next && next === this.next) this.#takeOver();
   }
 
   setTarget(target) {
@@ -270,7 +287,12 @@ export class Translator extends EventEmitter {
    * heard: it was spoken, so nobody knows by whom; in a text without a name it is the main character.
    * Resolves to { text, speaker, name, cached, ms }, or null if it was cancelled, or { lost: true } if of several messages below each other fewer have come back.
    */
-  async line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
+  async line(line) {
+    this.busy++;
+    try { return await this.#line(line); } finally { if (!--this.busy && this.next) this.prepare(); }
+  }
+
+  async #line({ text, speaker = '', corrects = false, said = true, heard = false, signal, onText }) {
     const started = performance.now();
     const whole = text, bare = unwrap(text), [left, right] = signs(bare, this.target);
     text = bare.text;
@@ -293,7 +315,7 @@ export class Translator extends EventEmitter {
     let answer = '';
     const shown = () => readAnswer(answer, { speaker: firstName ? speaker : '', to, prefix });
     try {
-      for await (const piece of this.engine.stream(messages, { ...SAMPLING, ...MOVE, max_tokens: Math.min(400, 48 + text.length * 2), signal })) {
+      for await (const piece of this.engine.stream(messages, { ...SAMPLING, ...MOVE, max_tokens: Math.min(400, 48 + text.length * 2), signal, slot: this.slot })) {
         answer += piece;
         const now = shown();
         if (now.text) onText?.(left + tidy(now.text, this.target, rows), this.names.get(speaker)?.to || now.name || speaker);
@@ -331,7 +353,7 @@ export class Translator extends EventEmitter {
   }
 
   /** Translate a text on its own (menus, signs). With menu, words that all menus share are looked up. */
-  async single(text, { signal, slot = 1, menu = false, source = this.source } = {}) {
+  async single(text, { signal, slot = PLACES.texts[0], menu = false, source = this.source } = {}) {
     if (alreadyIn(text, this.target, source)) return text;
     const word = menu && !this.terms.some(([a]) => a === text) && menuWord(text, this.target, source);
     if (word) return word;
@@ -360,15 +382,38 @@ export class Translator extends EventEmitter {
     if (last && last.speaker === speaker && sameLine(last.text, text)) return;
     if (last && last.speaker === speaker && text.length > last.text.length && text.startsWith(last.text)) this.history.pop(); // the rest of a line that paused halfway
     this.history.push(line);
-    if (this.history.length > MAX_HISTORY || this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0) > MAX_TOKENS) {
-      // The engine only forgets what is dropped if the list at the top stays as it is. Otherwise it reads the list and all that is kept once more, which takes
-      // a weak laptop several seconds. So another order alone is no reason. Letting somebody new wait as well, until nobody speaks, was tried: in a scene of
-      // 36 lines full of names the model then left 12 more of them in Latin letters.
-      const { cast } = this, listed = (p) => cast?.some((q) => ['name', 'to', 'gender'].every((key) => q[key] === p[key]));
-      this.cast = null;
-      if (this.#people().every(listed)) this.cast = cast;
-      this.history = this.history.slice(-KEEP_HISTORY);
-      this.prepare();
+    const lines = this.history.length, size = this.history.reduce((n, h) => n + tokens(h.text) + tokens(h.translation) + 8, 0);
+    if (!this.next && lines <= MAX_HISTORY && size <= MAX_TOKENS) return;
+    if (!this.next) this.#shorten();
+    if (this.next && (lines > MAX_HISTORY + LONGER || this.#length() + this.#length(this.next) > ROOM)) this.#takeOver(); // nobody pauses, or there is no room for both: then the next line has to wait for once
+    if (!this.next) this.prepare();
+  }
+
+  /** Roughly how much the engine has to keep for the conversation, or for the one that is to take over. */
+  #length(next) { return this.#script({ text: '' }, next).messages.reduce((n, m) => n + tokens(m.content) + 4, 0); }
+
+  /**
+   * The conversation has become long and goes on with its last lines. The engine only forgets the others if the list at the top stays as it is, so another
+   * order alone is no reason to change it. With somebody new on the list it has to read the list and all that is kept once more, which takes a weak laptop up to
+   * ten seconds. It does that in another place, while nobody waits, and until then the old conversation goes on. (Listing new people only after a longer pause
+   * was tried as well: in a scene of 36 lines full of names the model then left 12 more of them in Latin letters.)
+   */
+  #shorten() {
+    const { cast, self } = this, from = this.history.length - KEEP_HISTORY, isIn = (list) => (p) => list?.some((q) => ['name', 'to', 'gender'].every((key) => q[key] === p[key]));
+    this.cast = null;
+    const people = this.#people();
+    if (people.every(isIn(cast))) Object.assign(this, { cast, history: this.history.slice(from) });
+    else {
+      // Those who are listed already stay where they are, and new ones come last: what stands before them need not be read again.
+      this.next = { cast: [...(cast ?? []).filter(isIn(people)), ...people.filter((p) => !isIn(cast)(p))], self: this.self, from, slot: PLACES.conversation.find((s) => s !== this.slot) };
+      Object.assign(this, { cast, self });
     }
+  }
+
+  #takeOver() {
+    const { slot } = this, { from, ...next } = this.next, { messages } = this.#script({ text: '' }, { cast: this.#people(), self: this.self, from: Infinity });
+    Object.assign(this, next, { history: this.history.slice(from), next: null });
+    // Of the old conversation only the beginning stays, for the one after the next. When the engine runs out of space, it empties the first place it finds, and that may be the new one.
+    (async () => { try { for await (const _ of this.engine.stream(messages, { max_tokens: 1, temperature: 0, slot })) break; } catch { /* then it is emptied when space is needed */ } })();
   }
 }

@@ -20,7 +20,7 @@ import { Transcript } from '../shared/transcript.js';
 import { LlamaServer } from './llama.js';
 import { MODELS, ModelStore } from './models.js';
 import { Settings } from './settings.js';
-import { Translator } from './translator.js';
+import { PLACES, Translator } from './translator.js';
 import { cover, createCaptureWindow, createMainWindow, displayById, ours, Overlay } from './windows.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -75,10 +75,11 @@ async function translationEngine() {
   if (!state.models.translation) throw Object.assign(new Error('no model'), { quiet: true });
   if (!mainEngine) {
     const n = String(threads());
-    // -ctk f16 is 31 MB more than q8_0, and MOVE in translator.js needs it.
+    // -ctk f16 is 31 MB more than q8_0, and MOVE in translator.js needs it. -b 32: it reads in small pieces, so that a new line need not wait until something long has been read.
+    // More threads for reading than for writing (-tb 4 beside -t 2) help a processor with four cores only as long as the game leaves it alone: beside a game that uses three of them a line took 17 seconds instead of 2.5.
     mainEngine = new LlamaServer({
       exe: engineExe, log: path.join(HOME, 'engine.log'), pidFile: path.join(HOME, 'engine.pid'),
-      args: ['-m', store.path(MODELS.translation.files[0]), '--chat-template-file', path.join(ROOT, 'src', 'main', MODELS.translation.template), '-t', n, '-tb', n, '-c', '2048', '-np', '4', '--kv-unified', '-ctk', 'f16', '-ctv', 'q8_0', '-fa', 'on', '-ub', '256', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
+      args: ['-m', store.path(MODELS.translation.files[0]), '--chat-template-file', path.join(ROOT, 'src', 'main', MODELS.translation.template), '-t', n, '-tb', n, '-c', '2048', '-np', String(Object.values(PLACES).flat().length), '--kv-unified', '-b', '32', '-ctk', 'f16', '-ctv', 'q8_0', '-fa', 'on', '-ub', '256', '--cache-ram', '0', '--load-mode', 'none', '--poll', '0'],
     });
     mainEngine.on('state', (s) => update({ engine: s, ...(s === 'ready' ? { error: '' } : {}) }));
     mainEngine.on('failed', (message) => update({ engine: 'failed', error: message }));
@@ -781,7 +782,7 @@ async function readWholeScreen() {
         screenOverlay.send('screen', { blocks: done, width: display.bounds.width, style: settings.get('look') === 'bubble' ? 'blend' : settings.get('look'), size: settings.get('textSize'), lang: target() });
       }
     };
-    await Promise.all([1, 2, 3].map(next));
+    await Promise.all(PLACES.texts.map(next));
     if (stop.signal.aborted) return;
     timing('screen-done', { blocks: done.length });
   } catch (e) {

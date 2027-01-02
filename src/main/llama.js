@@ -129,7 +129,7 @@ export class LlamaServer extends EventEmitter {
 
   /**
    * Stream an answer piece by piece. Aborting the signal also stops the calculation.
-   * Each slot remembers its own conversation: 0 for dialogue, 1 for single texts.
+   * Each slot keeps what was read there last, see PLACES in translator.js.
    */
   async *stream(messages, { signal, slot = 0, ...options } = {}) {
     const body = JSON.stringify({ messages, stream: true, cache_prompt: true, id_slot: slot, ...options });

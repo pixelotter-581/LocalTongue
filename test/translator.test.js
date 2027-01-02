@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { alreadyIn, fromLocale, script } from '../src/shared/languages.js';
 import { broken, calls, dialogueMessages, readAnswer, signs, singlePrompt, tidy, unwrap } from '../src/shared/prompt.js';
-import { mentions, Translator } from '../src/main/translator.js';
+import { PLACES, mentions, Translator } from '../src/main/translator.js';
 
 /** Stands in for the model: answers from a table and keeps what it was asked. */
 function fakeEngine(answers) {
@@ -151,6 +151,83 @@ test('the engine need not read the list of people again when the conversation is
   assert.ok([...ready, ...asked].every((x) => x.reuse > 0), 'a line that comes at once and breaks off the getting ready moves what is kept itself');
   await talk(40, 80, ['Tom', 'Mira']);
   assert.match(ready.at(-1).top, /Tom（汤姆）/, 'somebody new is added');
+});
+
+/** An engine with places of its own for several conversations. Reading something new takes as long as the test wants: see `read`. */
+function slowEngine() {
+  const asked = [], waiting = [];
+  return {
+    asked, lines: () => asked.filter((x) => x.kind === 'line'), read: () => { for (const go of waiting.splice(0)) go(); },
+    async *stream(messages, { max_tokens, signal, slot = 0 }) {
+      const text = messages.at(-1).role === 'assistant' ? messages.at(-2).content : messages.at(-1).content, [, who] = text.split('\n').at(-1).match(/^(\w+):/) ?? [];
+      const ask = { kind: max_tokens > 1 ? 'line' : messages.length === 1 ? 'empty' : 'ready', slot, top: messages[0].content.split('\n\n下面是')[0], length: messages.length };
+      asked.push(ask);
+      if (ask.kind === 'ready') await new Promise((go) => { waiting.push(go); signal?.addEventListener('abort', () => { ask.stopped = true; go(); }); });
+      yield who ? `${{ Wren: '雷恩', Mira: '米拉', Tom: '汤姆' }[who]}：好。` : '好。';
+    },
+  };
+}
+const moment = (ms = 90) => new Promise((r) => setTimeout(r, ms));
+
+test('when somebody new has come, the old conversation goes on until the engine has read the new beginning', async () => {
+  const engine = slowEngine(), t = new Translator(engine, { target: 'zh' }), say = (i, speaker) => t.line({ text: `Line number ${i}.`, speaker });
+  for (let i = 0; i < 15; i++) await say(i, i % 2 ? 'Wren' : 'Mira');
+  await moment();
+  const ready = engine.asked.at(-1);
+  assert.deepEqual([ready.kind, ready.slot], ['ready', 4], 'it is read in another place');
+  assert.match(ready.top, /Mira（米拉）/);
+  assert.ok(ready.length < 10, 'only the last lines go with it');
+
+  await say(15, 'Wren');
+  assert.ok(ready.stopped, 'a line comes first');
+  assert.deepEqual([engine.lines().at(-1).slot, /Mira（米拉）/.test(engine.lines().at(-1).top)], [0, false]);
+  assert.ok(engine.lines().at(-1).length > 30, 'the old conversation is still whole');
+
+  await moment();
+  assert.equal(engine.asked.at(-1).kind, 'ready', 'and afterwards it is read on');
+  engine.read(); await moment(20);
+  assert.deepEqual([engine.asked.at(-1).kind, engine.asked.at(-1).slot], ['empty', 0], 'the old one gives back its place');
+  await say(16, 'Mira');
+  assert.deepEqual([engine.lines().at(-1).slot, /Mira（米拉）/.test(engine.lines().at(-1).top)], [4, true]);
+  assert.equal(t.history.length, 6);
+
+  for (let i = 17; i < 26; i++) await say(i, i % 3 ? 'Tom' : 'Mira');
+  await moment();
+  assert.match(engine.asked.at(-1).top, /Mira（米拉）[^]*Tom（汤姆）$/, 'who is new comes last, so that the rest need not be read again');
+  assert.equal(engine.asked.at(-1).slot, 0);
+});
+
+test('in a scene without any pause the list is renewed all the same, and a conversation that has been forgotten does not come back', async () => {
+  const engine = slowEngine(), t = new Translator(engine, { target: 'zh' }), say = (i, speaker) => t.line({ text: `Line number ${i}.`, speaker });
+  for (let i = 0; i < 24; i++) await say(i, i % 2 ? 'Wren' : 'Mira');
+  assert.ok(Math.max(...engine.lines().map((x) => x.length)) <= 2 * 20 + 2);
+  assert.match(engine.lines().at(-1).top, /Mira（米拉）/);
+  for (let i = 24; i < 32; i++) await say(i, 'Tom');
+  await moment();
+  assert.equal(engine.asked.at(-1).kind, 'ready', 'somebody new again');
+  t.forget(); engine.read(); await moment(20);
+  assert.equal(t.history.length, 0);
+  await say(40, 'Tom');
+  assert.equal(engine.lines().at(-1).length, 2, 'nothing but the line and the name in front of the answer');
+});
+
+test('translating the whole screen leaves both places of the conversation alone', async () => {
+  assert.deepEqual(PLACES.texts.filter((slot) => PLACES.conversation.includes(slot)), []);
+  const engine = slowEngine(), t = new Translator(engine, { target: 'zh' });
+  for (let i = 0; i < 15; i++) await t.line({ text: `Line number ${i}.`, speaker: i % 2 ? 'Wren' : 'Mira' });
+  await moment(); engine.read(); await moment(20);
+  assert.equal(t.slot, 4);
+  const before = engine.asked.length;
+  await Promise.all(PLACES.texts.map((slot) => t.single(`Sign number ${slot}`, { slot })));
+  await t.single('Another sign');
+  assert.ok(engine.asked.slice(before).every((x) => x.slot !== t.slot && x.slot !== 0), 'otherwise the next line would have to wait until everything has been read again');
+});
+
+test('if the engine has no room for both conversations, the new one takes over at once', async () => {
+  const engine = slowEngine(), t = new Translator(engine, { target: 'zh' });
+  t.reset({ terms: Array.from({ length: 60 }, (_, i) => [`Crystal of the ${i}th tower`, `第${i}座塔的水晶`]) });
+  for (let i = 0; i < 15; i++) await t.line({ text: `Line number ${i}.`, speaker: i % 2 ? 'Wren' : 'Mira' });
+  assert.deepEqual([t.slot, t.history.length, t.next], [4, 4, null]);
 });
 
 test('another language brings its own names', async () => {
