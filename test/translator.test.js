@@ -159,18 +159,26 @@ test('the glossary of the player comes before a name that was learned, and a sin
   assert.equal(said(), '参考下面的翻译：\nミラ 翻译成 米拉\n\n母国へ帰ろう、ミラ。');
 });
 
-test('a new conversation uses nothing that is still in the memory of the engine from the last one', async () => {
-  const anew = [], engine = { async *stream(messages, { cache_prompt, signal }) { anew.push(cache_prompt === false); if (!signal?.aborted) yield '好。'; } };
-  const t = new Translator(engine, { target: 'zh' }), line = (text, signal) => t.line({ text, signal });
+test('once something has been moved in the memory of the engine, a new conversation uses nothing of what is there', async () => {
+  const sent = [], engine = { async *stream(messages, { cache_prompt = true, n_cache_reuse = 0, signal }) { sent.push(!cache_prompt ? 'anew' : n_cache_reuse ? 'move' : 'go on'); if (!signal?.aborted) yield '好。'; } };
+  const t = new Translator(engine, { target: 'zh' }), line = async (text, signal) => { await t.line({ text, signal }); while (t.preparing) await new Promise((r) => setTimeout(r, 1)); };
   await t.prepare();
+  t.reset(); // the game has been recognised
   await line('First line.');
   await line('Second line.');
-  assert.deepEqual(anew.splice(0), [true, false, false]);
+  t.corrected();
+  await line('Third line.');
+  assert.deepEqual(sent.splice(0), ['go on', 'go on', 'move', 'go on'], 'nothing has been moved yet, so what was read while nobody was waiting is not read again');
+  for (let i = 0; i < 20; i++) await line(`Line number ${i}.`);
+  assert.ok(!sent.splice(0).includes('anew'), 'within one conversation never');
+  t.corrected();
   t.corrected();
   await line('Gone before the engine had begun.', AbortSignal.abort());
-  await line('Third line.');
   await line('Fourth line.');
-  assert.deepEqual(anew, [true, true, false], 'a request that was cancelled at once has changed nothing');
+  await line('Fifth line.');
+  t.corrected();
+  await line('Sixth line.');
+  assert.deepEqual(sent, ['anew', 'anew', 'move', 'go on'], 'and only until the engine has read it');
 });
 
 test('the engine need not read the list of people again when the conversation is shortened', async () => {
