@@ -5,6 +5,7 @@ import { ink, onlyInk, share, textColors } from '../shared/image.js';
 import { colorDistance, describe, firstWord, grown, SENTENCE, similarity } from '../shared/layout.js';
 import { isButtonBar, isButtons, isYesOrNo } from '../shared/menu.js';
 import { letters, mayEnd } from '../shared/sentences.js';
+import { Tongue } from '../shared/tongue.js';
 import { repair } from './ocr.js';
 
 const WELL_READ = 0.97;
@@ -200,7 +201,7 @@ const alike = (a, b) => a.startsWith(b) || b.startsWith(a) || similarity(a, b) >
 export class BoxReader {
   /** @param {import('./ocr.js').Ocr} ocr  @param {string} recogniser  'auto' or the name of one */
   constructor(ocr, recogniser = 'auto') {
-    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, vain: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, ends: [], begun: [], nameAt: null });
+    Object.assign(this, { ocr, wanted: recogniser, settled: '', reads: 0, doubts: 0, vain: 0, before: null, height: 0, places: new Places(), speakers: new Set(), fixtures: new Fixtures(), colours: null, looks: null, ends: [], begun: [], nameAt: null, tongue: new Tongue(), said: '' });
   }
 
   /** @param {boolean} [o.afresh]  a second look: do not rely on the last picture */
@@ -208,6 +209,7 @@ export class BoxReader {
     // Look again now and then, in case the first text seen was not typical.
     const known = this.wanted !== 'auto' ? this.wanted : this.reads++ % 60 !== 59 && this.settled;
     if (afresh || (this.before && known !== this.before.recogniser)) this.before = null;
+    this.ocr.english = this.tongue.language === 'en';
     const options = { recogniser: known || 'auto', maxSide, before: this.before, textHeight: this.before ? this.height : 0, places: this.places };
     let seen = await this.ocr.read(image, options);
     // What cannot be read may be in another script. Choose anew at once, for a picture that stands still is not read a second time. If that was in vain, it is probably a pattern in the picture.
@@ -232,6 +234,9 @@ export class BoxReader {
     if (!strange) this.doubts = 0;
     else if (this.doubts++ < 4 || this.doubts % 20 === 0) this.settled = '';
     if (found.text) {
+      // The language is told by whole lines, so each counts once another one has come.
+      if (this.said && !alike(this.said, found.text)) this.tongue.heard(this.said);
+      this.said = found.text;
       this.colours = found.colours;
       // Rows of large letters are found in a smaller picture just as well, but only in front of an even ground.
       this.height = lines.some((l) => l.color.spread > BUSY) ? 0 : Math.min(...lines.map((l) => l.h));

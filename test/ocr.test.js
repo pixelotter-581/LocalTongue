@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ctcDecode, joinOverlaps, mapToBoxes, Ocr, repair } from '../src/worker/ocr.js';
+import { ctcDecode, joinOverlaps, mapToBoxes, Ocr, repair, withoutAccents } from '../src/worker/ocr.js';
 
 test('repairs I and l only where one of them makes no word', () => {
   assert.equal(repair("You're the best l've got left, and l'm sure."), "You're the best I've got left, and I'm sure.");
@@ -39,6 +39,15 @@ test('finds one box per connected area', () => {
 test('drops repeats and blanks when decoding', () => {
   const steps = [[0, 1, 0], [0, 1, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]].flat();
   assert.equal(ctcDecode(Float32Array.from(steps), 5, 3, ['a', 'b']).text, 'aab');
+});
+
+test('in an English text a speck of light above a letter does not count as an accent, a real one does', () => {
+  const chars = ['m', 'e', 'è', 'Z', 'o', 'ë', 'が', 'か', 'ł', 'l'], plain = withoutAccents(chars), at = (row) => Float32Array.from([0, ...chars].map((c) => row[c] ?? 0));
+  assert.deepEqual([...plain], [0, 0, 0, 2, 0, 0, 2, 0, 0, 10, 0]);
+  const read = (rows, english) => ctcDecode(Float32Array.from(rows.flatMap((r) => [...at(r)])), rows.length, chars.length + 1, chars, english && plain).text;
+  const speck = [{ m: 1 }, { è: 0.56, e: 0.41 }], beside = [{ m: 1 }, { è: 0.99 }, { è: 0.6, e: 0.3 }], sure = [{ Z: 1 }, { o: 1 }, { ë: 0.997, e: 0.002 }];
+  assert.deepEqual([speck, beside, sure].map((r) => read(r, true)), ['me', 'me', 'Zoë']);
+  assert.deepEqual([speck, beside, sure].map((r) => read(r, false)), ['mè', 'mè', 'Zoë'], 'in other languages the letter may be right all the same');
 });
 
 test('the script is chosen by the text, not by a name in Latin letters or an arrow beside it', async () => {

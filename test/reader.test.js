@@ -348,3 +348,12 @@ test('the reader tells which rows begin anew on purpose', async () => {
   assert.deepEqual(await begins('He gave the lamp to', 'Tom'), [false, false], 'a sentence does not end with "to"');
   assert.deepEqual(await begins('The slime attacks', 'the old lamp'), [false, false], 'a small letter goes on');
 });
+
+test('the reader learns from whole lines that a game is in English', async () => {
+  let text = ''; const told = [], ocr = { english: false, read: async () => { told.push(ocr.english); return { lines: text ? [row(text, 40, 40, 300, 34)] : [], recogniser: 'main', strange: false }; } };
+  const play = async (lines) => { const reader = new BoxReader(ocr); told.length = 0; for (const l of lines) for (const n of [0.4, 0.7, 1]) { text = l.slice(0, Math.round(n * l.length)); await reader.read(picture(0)); } return told.filter((_, i) => i % 3 === 2); };
+  assert.deepEqual(await play(['All four of you, listen.', 'I will go with you.', 'What is it that you want from me?', "She can't swim, sir.", 'Then carry her.']), [false, false, false, true, true]);
+  assert.deepEqual(await play(['Écoutez-moi tous.', 'Je vais avec vous.', "Qu'est-ce que vous voulez de moi ?", 'Elle ne sait pas nager.', 'Alors portez-la.']), [false, false, false, false, false]);
+  assert.equal((await play(['That is all there is to it.', 'I know what you want.', 'We have to go now.', 'You are not my friend.'])).at(-1), true);
+  assert.equal((await play(['Das ist alles.'])).at(-1), false, 'another frame, perhaps another game: nothing is known yet');
+});

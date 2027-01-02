@@ -41,13 +41,20 @@ export function mapToBoxes(prob, w, h, { thresh = 0.2, boxThresh = 0.45, unclip 
   return boxes;
 }
 
-/** Greedy CTC decoding: best class per step, repeats and blanks dropped, blank = 0. */
-export function ctcDecode(logits, steps, classes, chars) {
+// A real accent is read with certainty, and then the letter without it has no chance at all: "Zoë", "café". A speck of light above a letter leaves both possible.
+const CERTAIN = 0.98;
+
+/**
+ * Greedy CTC decoding: best class per step, repeats and blanks dropped, blank = 0.
+ * @param {Int32Array} [plain]  for texts without accents, from withoutAccents(): where the reader is not certain of one, take the plain letter
+ */
+export function ctcDecode(logits, steps, classes, chars, plain) {
   let text = '', conf = 0, n = 0, last = 0;
+  const near = (t, c) => Math.max(...[t - 1, t, t + 1].map((s) => (s >= 0 && s < steps ? logits[s * classes + c] : 0)));
   for (let t = 0; t < steps; t++) {
     let best = 0, p = -Infinity;
     for (let c = 0, o = t * classes; c < classes; c++) if (logits[o + c] > p) { p = logits[o + c]; best = c; }
-    if (best !== 0 && best !== last) { text += chars[best - 1] ?? ' '; conf += p; n++; }
+    if (best !== 0 && best !== last) { const e = plain?.[best]; text += chars[(e && (p < CERTAIN || near(t, e) > 1 - CERTAIN) ? e : best) - 1] ?? ' '; conf += p; n++; }
     last = best;
   }
   return { text, conf: n ? conf / n : 0 };
@@ -56,6 +63,12 @@ export function ctcDecode(logits, steps, classes, chars) {
 // Accented letters of the languages offered. Others, such as the Latvian ņ, are plain letters with a speck of light, and ø is a slanted o.
 const ACCENTED = new Set('áàâäãåąăæćčçďđéèêëěęğíìîïıİłñńňóòôöõőœřśšşťúùûüůűýÿźžżßơư');
 const plain = (c) => (c === 'ø' ? 'o' : c === 'Ø' ? 'O' : c < '\u0080' || ACCENTED.has(c) || ACCENTED.has(c.toLowerCase()) || (c >= '\u1ea0' && c <= '\u1ef9') ? c : c.normalize('NFD').replace(/\p{M}/gu, '') || c);
+
+/** For every class of the recogniser that is a Latin letter with an accent: the class of the same letter without it, otherwise 0. */
+export function withoutAccents(chars) {
+  const at = new Map(chars.map((c, i) => [c, i + 1])), other = { ł: 'l', Ł: 'L', đ: 'd', Đ: 'D', ħ: 'h', ı: 'i', ø: 'o', Ø: 'O' };
+  return Int32Array.from([0, ...chars.map((c) => { const e = other[c] ?? c.normalize('NFD').replace(/\p{M}/gu, ''); return e !== c && /^[a-z]$/i.test(e) ? at.get(e) ?? 0 : 0; })]);
+}
 
 const GERMAN = /[äöü]|(?<!\p{L})(und|nicht|ist|der|die|das|ein|ich|du|es|zu|sie|wir|ihr|mir|was)(?!\p{L})/iu;
 
@@ -119,6 +132,7 @@ export class Ocr {
       extra: { session: { intra_op: { allow_spinning: '0' } } } }; // no busy waiting: the game needs the processor
     this.rec = new Map();
     this.wide = false; // the text read last was in narrow letters
+    this.english = false; // what is read is most likely English, which has no accents
   }
 
   async #session(name, options = {}) {
@@ -147,7 +161,7 @@ export class Ocr {
     if (!this.rec.has(name)) {
       this.rec.set(name, (async () => {
         const chars = JSON.parse(await readFile(path.join(this.dir, name, 'chars.json'), 'utf8'));
-        return { session: await this.#session(name), chars };
+        return { session: await this.#session(name), chars, plain: withoutAccents(chars) };
       })());
     }
     return this.rec.get(name);
@@ -170,12 +184,12 @@ export class Ocr {
   }
 
   async recognise(img, box, name = 'main', wide = this.wide) {
-    const { session, chars } = await this.recogniser(name);
+    const { session, chars, plain } = await this.recogniser(name);
     const w = Math.min(3200, Math.max(48, Math.ceil((REC_HEIGHT * box.w * (wide || name !== 'main' ? WIDER : 1)) / box.h)));
     const input = cropToTensor(img, box.x, box.y, box.w, box.h, w, REC_HEIGHT, REC_MEAN, REC_STD);
     const out = await session.run({ [session.inputNames[0]]: new this.ort.Tensor('float32', input, [1, 3, REC_HEIGHT, w]) });
     const t = out[session.outputNames[0]];
-    return ctcDecode(t.data, t.dims[1], t.dims[2], chars);
+    return ctcDecode(t.data, t.dims[1], t.dims[2], chars, this.english ? plain : undefined);
   }
 
   /** The same row once more, but beginning further to the right. */
