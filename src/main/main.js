@@ -219,7 +219,7 @@ const bubbles = new Bubbles({
   target: () => target(), failed, idle: () => translator.learnMentioned(),
   translate: (line) => translator.line(line),
   show: (bubble) => drawBubble(bubble),
-  said({ original, text, name, speaker, ms, corrects }) { timing('translated', { text, ms: Math.round(ms) }); addToTranscript({ kind: 'text', speaker, name, original, text, ms }, corrects); },
+  said({ original, text, name, speaker, ms, corrects }) { timing('translated', { original, text, ms: Math.round(ms) }); addToTranscript({ kind: 'text', speaker, name, original, text, ms }, corrects); },
 });
 
 let inTurn = Promise.resolve();
